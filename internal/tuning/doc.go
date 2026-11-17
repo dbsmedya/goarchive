@@ -1,5 +1,6 @@
-// Package tuning is the run's settings store (TEL-1, spec §4.5 to §4.7): the six values an
-// operator may change while a run works, the socket pause and the stop request, as one
+// Package tuning is the run's settings store (TEL-1, spec §4.5 to §4.7): the eight values an
+// operator may change while a run works (the two group bounds only where the run's gate has a server of
+// type group), the socket pause and the stop request, as one
 // immutable snapshot that readers load without a lock and a single writer lock that
 // linearizes every change.
 //
