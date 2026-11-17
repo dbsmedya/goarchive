@@ -38,8 +38,6 @@ GoArchive takes a declared parent-child relation tree, discovers every dependent
 | Protection against overlapping runs | ✅ a job lock on the destination and a `GET_LOCK` on every tree table on the source, checked before every commit, and a guard that refuses a run over a stopped job's unfinished work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking)) | `--pid` file on one host only; no server-side lock and no record of an interrupted run in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
 | Change settings during a run | ✅ over a private Unix socket: pause, stop, and change batch sizes (up to their starting values), sleeps, and the asynchronous replica lag tolerance (by its step rule) ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control)) | Options are read once at start; a `--sentinel` file (`--stop`) or a signal ends the run, in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
 | Foreign key coverage check | ✅ blocks uncovered FKs | ❌ |
-| Composite primary keys | ✅ root and child, with composite foreign keys | ✅ |
-| Non-integer primary keys | ✅ root and child (string, UUID, DECIMAL, temporal); FLOAT/DOUBLE, ENUM/SET and BIT keys are refused | ✅ |
 | File / CSV output, `LOAD DATA INFILE` | ❌ | ✅ |
 | MyISAM sources / MySQL 5.x (EOL) | Unsupported; no support planned | ✅ |
 | Batched write mechanisms | Parameterized multi-row INSERT / chunked `DELETE … WHERE (key) IN (...)` | `LOAD DATA LOCAL INFILE` / range DELETE |
