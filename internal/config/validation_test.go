@@ -224,16 +224,51 @@ func TestValidate_JobSchemaInvalidIdentifier(t *testing.T) {
 		}
 	})
 
-	t.Run("source job_schema not validated", func(t *testing.T) {
+	// CFG-1: the tracking tables live on the destination, so source.job_schema is refused, a valid
+	// identifier included: it is not judged by the destination's identifier rule.
+	t.Run("source job_schema refused", func(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.Source = DatabaseConfig{Host: "localhost", Port: 3306, User: "root", Password: "pass", Database: "testdb"}
 		cfg.Destination = DatabaseConfig{Host: "localhost", Port: 3307, User: "root", Password: "pass", Database: "archivedb"}
-		cfg.Source.JobSchema = "bad-schema!" // invalid identifier, but source is not validated
+		cfg.Source.JobSchema = "archive_meta"
 		err := cfg.ValidateShared()
-		if err != nil && strings.Contains(err.Error(), "source.job_schema") {
-			t.Fatalf("source.job_schema must not be validated, got error: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "source.job_schema") {
+			t.Fatalf("expected a source.job_schema error, got %v", err)
 		}
 	})
+}
+
+// TestValidate_PoolMinimums (POOL-1): a pool too small for any run is refused when the file loads:
+// the source needs 2 connections, the destination 3. 0 means the default, and a negative value
+// keeps its own message.
+func TestValidate_PoolMinimums(t *testing.T) {
+	for _, tc := range []struct {
+		source, destination int
+		field               string // the refused field, empty when the file is valid
+		message             string
+	}{
+		{1, 10, "source.max_connections", "at least 2"},
+		{2, 10, "", ""},
+		{10, 1, "destination.max_connections", "at least 3"},
+		{10, 2, "destination.max_connections", "at least 3"},
+		{10, 3, "", ""},
+		{0, 0, "", ""},
+		{-1, 10, "source.max_connections", "cannot be negative"},
+		{10, -1, "destination.max_connections", "cannot be negative"},
+	} {
+		cfg := DefaultConfig()
+		cfg.Source = DatabaseConfig{Host: "localhost", Port: 3306, User: "root", Password: "pass", Database: "testdb",
+			MaxConnections: tc.source}
+		cfg.Destination = DatabaseConfig{Host: "localhost", Port: 3307, User: "root", Password: "pass", Database: "archivedb",
+			MaxConnections: tc.destination}
+		err := cfg.ValidateShared()
+		switch {
+		case tc.field == "" && err != nil:
+			t.Errorf("source %d, destination %d: %v, want the file valid", tc.source, tc.destination, err)
+		case tc.field != "" && (err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.message)):
+			t.Errorf("source %d, destination %d: %v, want %s refused with %q", tc.source, tc.destination, err, tc.field, tc.message)
+		}
+	}
 }
 
 // validReplicationServer returns a server entry as it looks after the loader's
