@@ -536,8 +536,16 @@ start check the listing ([`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replica
 
 ### What you see while it holds
 
-One `WARN` line per unhealthy server per check, with the reason, and from the second check on,
-the time held so far:
+One `WARN` line when a server's hold begins, with the reason, and one at once whenever its cause
+changes (`unreachable`, `unreadable`, `unhealthy`), with the cause it had and the time held so far.
+While the cause stays the same, the line is written again, with the time held so far, on the first
+failing check that comes a minute or more after that server's last hold line; each server has its
+own minute, and the checks between write nothing. The checks keep their `check_interval`: at an
+interval of a minute or more, with no wait cut short by a settings change, every check writes its
+line. A change of reason inside one cause
+appears with the next line written. During a hold, `status` on the
+[control socket](README_RUNTIME_CONTROL.md#runtime-control) shows the latest check's reason and
+figures whether or not a line was written.
 
 ```
 replication hold: server replica1.internal:3306 unhealthy (channel <default>: lag=42s tolerance=10s); job held, retrying in 5s
@@ -571,7 +579,8 @@ under way is not missed. What the log shows depends on when the change is found:
   looked recovered in it is not logged as recovered: that line waits for a round that stands. The call
   judges again at once, and a server that still fails continues its hold from where it began.
 - **A failing round whose wait a gate setting cuts short** says so: `replication gate settings changed: the
-  fleet is judged again at once, not in 5s`, since the hold line before it had said `retrying in 5s`.
+  fleet is judged again at once, not in 5s`, since the last hold line written may have said
+  `retrying in 5s`.
 - **A change that arrives while a pass's own entries are being written** finds the "recovered" and "job
   resuming" lines already out. They stay, and one more line says that the pass above does not stand
   (`replication gate settings changed while the pass was being written: …`). The call's hold, and so the
