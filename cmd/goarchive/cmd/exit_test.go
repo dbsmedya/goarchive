@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -116,7 +117,9 @@ func TestMainStreams(t *testing.T) {
 // usage error on every command, judged when the command line is parsed: beside --version, which
 // runs no command, a bad value is not hidden by a good one after it; beside --help, an explicitly
 // empty value is refused. Each exits 2 with nothing on stdout and one line on stderr that names the
-// flag, the value and the values the flag takes. Known values are accepted.
+// flag, the value and the values the flag takes. Known values are accepted and take effect: a
+// console log at level error in text, given --log-level=info --log-format=json, writes the run's
+// Run starting as a JSON object at info.
 func TestMainRefusesAnUnknownLoggingFlag(t *testing.T) {
 	for _, tc := range []struct {
 		args        []string
@@ -137,9 +140,18 @@ func TestMainRefusesAnUnknownLoggingFlag(t *testing.T) {
 			}
 		}
 	}
-	out, errOut, code := mainStreams(t, "--log-level=debug", "--log-format=json", "--version")
-	if code != 0 || !strings.Contains(out, Version) || errOut != "" {
-		t.Errorf("known values: code %d, stdout %q, stderr %q; want 0 and the version", code, out, errOut)
+	// The run then fails to connect; how it fails does not matter here.
+	cfg := writeConfig(t, unreachable+"logging:\n  level: error\n  format: text\n  output: stdout\n")
+	out, errOut, _ := mainStreams(t, "purge", "-c", cfg, "--job", "purge_old", "--log-level=info", "--log-format=json")
+	seen := false
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) == nil && e["msg"] == "Run starting" && e["level"] == "info" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Errorf("known values: stdout %q, stderr %q; want Run starting as a JSON object at info", out, errOut)
 	}
 }
 
