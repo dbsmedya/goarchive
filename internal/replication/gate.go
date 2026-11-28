@@ -225,11 +225,16 @@ func (g *Gate) logStartup() {
 }
 
 // holdInfo is one server's hold state within a single WaitForLag call: why it
-// is held, and since when.
+// is held, since when, and when its last hold line was written.
 type holdInfo struct {
-	cause holdCause
-	since time.Time
+	cause  holdCause
+	since  time.Time
+	logged time.Time
 }
+
+// holdRepeat is how often a server's hold line is written again while its cause
+// stays the same (FLD-4): the probes keep their interval, the log does not.
+const holdRepeat = time.Minute
 
 // WaitForLag holds the caller until every monitored replica satisfies
 // replication policy, or until ctx is cancelled. It is the gate's only public
@@ -594,10 +599,13 @@ func (g *Gate) flushRecoveries(holds map[string]holdInfo, pending *[]recovery) {
 	*pending = nil
 }
 
-// transition advances one failing server's hold state and emits exactly one log line
-// per failing server per tick; a server's recovery is logRecovered's. No line is logged
-// above Warn: zap attaches a stack trace at Error level, and an unreachable replica must
-// not produce a stack-trace storm.
+// transition advances one failing server's hold state and logs its hold line: at once
+// for the hold's first probe and for a change of cause, and while the cause stays the
+// same only on the first failing probe holdRepeat or more after that server's last line
+// (FLD-4). A quiet probe changes nothing else: the caller still records the verdict and
+// completes the round. A server's recovery is logRecovered's. No line is logged above
+// Warn: zap attaches a stack trace at Error level, and an unreachable replica must not
+// produce a stack-trace storm.
 func (g *Gate) transition(
 	holds map[string]holdInfo,
 	firstHold *time.Time,
@@ -610,7 +618,7 @@ func (g *Gate) transition(
 	now := g.now()
 
 	if !holding {
-		holds[id] = holdInfo{cause: cause, since: now}
+		holds[id] = holdInfo{cause: cause, since: now, logged: now}
 		if firstHold.IsZero() {
 			*firstHold = now
 		}
@@ -622,6 +630,10 @@ func (g *Gate) transition(
 
 	held := now.Sub(prev.since).Round(time.Second)
 	if prev.cause == cause {
+		if now.Sub(prev.logged) < holdRepeat {
+			return
+		}
+		holds[id] = holdInfo{cause: cause, since: prev.since, logged: now}
 		g.logger.Warnw(fmt.Sprintf("replication hold: server %s %s (%s); job held, retrying in %s (held %s)",
 			id, cause, detail, interval, held), logger.Live)
 
@@ -629,8 +641,8 @@ func (g *Gate) transition(
 	}
 
 	// A cause change keeps the original entry time: the job has been held
-	// continuously, and the duration must not restart.
-	holds[id] = holdInfo{cause: cause, since: prev.since}
+	// continuously, and the duration must not restart. It starts the minute again.
+	holds[id] = holdInfo{cause: cause, since: prev.since, logged: now}
 	g.logger.Warnw(fmt.Sprintf("replication hold: server %s %s (%s); job held, retrying in %s (was: %s; held %s)",
 		id, cause, detail, interval, prev.cause, held), logger.Live)
 }
