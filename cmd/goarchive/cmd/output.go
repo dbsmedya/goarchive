@@ -66,6 +66,23 @@ func emitBanners(log *logger.Logger, stderr io.Writer, bs []string) {
 	}
 }
 
+// emitStart writes a command's start: its banners (emitBanners), and the start entry msg, with
+// job_type, where the logging setup puts it (FLD-0 spec §3.1, §3.3). run is a run's start; validate
+// and dry-run pass it false with an empty msg. With --progress on a JSON console log the entry stands
+// in for the start line, so it is written past the level filter (spec §3.2 C); with --progress on any
+// other log the start line (printStart, the caller's) stands in, and there is no entry.
+func emitStart(log *logger.Logger, stderr io.Writer, bs []string, msg string, typ jobspec.Type, progress, run bool) {
+	emitBanners(log, stderr, bs)
+	switch {
+	case !run:
+	case progress && log.ConsoleJSON():
+		log.Always().Infow(msg, "job_type", string(typ))
+	case progress:
+	default:
+		log.Infow(msg, "job_type", string(typ))
+	}
+}
+
 // printStart is a run's start line (spec §3.5), with the log file when there is one.
 func printStart(w io.Writer, name string, typ jobspec.Type, logFile string) {
 	_, _ = fmt.Fprintf(w, "Job %s (%s): starting.", name, typ)
