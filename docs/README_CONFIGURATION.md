@@ -354,12 +354,13 @@ deleted: a mismatch rolls the batch back and stops the run. Purge copies nothing
   what they append to a log file the same way, with `Validate starting` or `Dry-run starting`, one
   for each job whose log they open. A console log keeps `Run starting` on its `level`; with
   `--progress`, a JSON console writes it whatever the level and a text console has the start line
-  instead. A console log has no entry from `validate` or `dry-run`.
+  instead. On a console log `validate` and `dry-run` write no start entry; their banners are still
+  written there.
 - A run's last entry says how it ended, with its counts and the same `version`: `Run completed`,
   `Run stopped …`, or `Run failed` with the error
   ([the report](README_OPERATIONS.md#what-a-run-does)). Under `level: error` the closing entry is
-  written only for a failure, `Run failed`; in a log file the first entry a run appends is still
-  `Run starting`.
+  written only for a failure, `Run failed`, except on a JSON console with `--progress`, where it is
+  written whatever the level; in a log file the first entry a run appends is still `Run starting`.
 - Preflight's advisories are warnings, so `level: error` hides them.
 
 **No log rotation.** Files are opened in append mode and held for the whole run, so rotate with

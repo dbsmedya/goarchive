@@ -546,10 +546,10 @@ While the cause stays the same, the line is written again, with the time held so
 failing check that comes a minute or more after that server's last hold line; each server has its
 own minute, and the checks between write nothing. The checks keep their `check_interval`: at an
 interval of a minute or more, with no wait cut short by a settings change, every check writes its
-line. A change of reason inside one cause
-appears with the next line written. During a hold, `status` on the
+line. A repeated line carries the reason of the check it is written on: a reason that came and went
+between two lines is not in the log. During a hold, `status` on the
 [control socket](README_RUNTIME_CONTROL.md#runtime-control) shows the latest check's reason and
-figures whether or not a line was written.
+figures whether or not a line was written, so it shows such a reason while it lasts.
 
 ```
 replication hold: server replica1.internal:3306 unhealthy (channel <default>: lag=42s tolerance=10s); job held, retrying in 5s

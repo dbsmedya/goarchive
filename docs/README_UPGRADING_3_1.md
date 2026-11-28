@@ -160,17 +160,20 @@ release belong to that release, so run that release, and do not drop them.
 
 ## Configuration and flag changes
 
-Three inputs that 3.0 accepted without honouring them are refused by 3.1. Each stops a file or a
-command line that worked on 3.0, and each refusal names the setting and the way out.
+Three inputs are refused by 3.1 earlier or more strictly than by 3.0: two that 3.0 accepted without
+honouring them, and a pool that 3.0 refused only when a run started. Each can stop a file or a
+command line that 3.0 let through, and each refusal names the setting and the way out.
 
-- **`source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
+- **A non-empty `source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
   the tracking tables live on the destination server. Remove it, and set
   [`destination.job_schema`](README_CONFIGURATION.md#job_schema-destination-only) if that is what it
   was meant to be.
 - **An unknown `--log-level` or `--log-format` value** is a usage error (exit 2) on every command.
   3.0 fell back to `info` or `text`. A flag given with an empty value (`--log-level=`) is refused
-  too: leave the flag out instead. An empty `logging.level` or `logging.format` in the file still
-  means the default.
+  too: leave the flag out instead. In the file an empty value is still accepted: an empty
+  `logging.level` means `info`; an empty global `logging.format` means `text` (leaving the key out
+  gives the default, `json`); an empty `logging.format` in a job's block means the global block's
+  value.
 - **A pool too small for a run**, `source.max_connections: 1` or `destination.max_connections: 1`
   or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
   refused it only when a run started (exit 1). `0` still means the default
