@@ -83,7 +83,10 @@ nothing lands after it passes. **Agents never create tags or releases; the opera
      pull request, merged with a merge commit, never squashed. Each change gets its own branch,
      `3.1/<id>-<topic>`, cut from the prerelease's branch and merged into it with
      `git merge --no-ff`. Change branches stay local.
-  2. A pull request is opened only on the operator's word. Agents never create tags or releases.
+  2. A pull request is opened only on the operator's word, and only for a finished prerelease's
+     branch or for the line's PR into `main`. No other change gets one, a change to documents
+     included: it is committed on the current prerelease's branch, which is pushed only for its
+     pull request. Agents never create tags or releases.
   3. A change with a test lands as a `test` commit, then a `fix` or `feat` commit, never squashed.
   4. The version bump is the last product change on a prerelease's branch. The operator tags the
      merge on `dev/goarchive-3.1`.
