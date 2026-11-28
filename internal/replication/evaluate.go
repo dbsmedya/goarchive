@@ -7,17 +7,19 @@ import (
 // evaluate applies the gate's policy to one server's snapshot and returns
 // every reason the job must hold. It is pure: no I/O, no clock, no logger.
 //
-// Assembly order is part of the contract:
+// The findings, in this order:
 //
 //  1. one CHANNEL_NOT_FOUND per configured-but-absent name, in selection order;
-//  2. CheckReplicationConfigured over the filtered snapshot — configured-first
-//     is load-bearing, because an empty filtered slice (an unconfigured server,
-//     or a selection that removed everything) must fail, and the per-channel
-//     checks below iterate nothing on it;
-//  3. CheckReplicationChannelsRunning;
-//  4. CheckSecondsBehindSourceWithin at the caller's tolerance, which is never
-//     clamped or defaulted here.
+//  2. CheckReplicationConfigured over the snapshot the server reported, not the
+//     filtered one: it judges whether the server has a channel at all (FLD-1);
+//  3. CheckReplicationChannelsRunning over the filtered snapshot;
+//  4. CheckSecondsBehindSourceWithin over the filtered snapshot at the caller's
+//     tolerance, which is never clamped or defaulted here.
 //
+// The per-channel checks iterate nothing on an empty filtered slice, so each
+// empty case fails by another finding: an unconfigured server by the configured
+// check, and a selection that removes every channel by its CHANNEL_NOT_FOUND
+// findings, since a selected name the server does not report is always missing.
 // Each library batch keeps the library's own emission order.
 func evaluate(snapshot []dbsrepl.ChannelStatus, selected []string, tolerance int64) []problem {
 	filtered, missing := selectChannels(snapshot, selected)
@@ -31,7 +33,7 @@ func evaluate(snapshot []dbsrepl.ChannelStatus, selected []string, tolerance int
 	}
 
 	for _, batch := range [][]dbsrepl.Finding{
-		dbsrepl.CheckReplicationConfigured(filtered),
+		dbsrepl.CheckReplicationConfigured(snapshot),
 		dbsrepl.CheckReplicationChannelsRunning(filtered),
 		dbsrepl.CheckSecondsBehindSourceWithin(filtered, tolerance),
 	} {

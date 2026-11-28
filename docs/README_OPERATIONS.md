@@ -529,8 +529,10 @@ than being skipped. By default **every channel counts**; `channels` narrows that
 ([channel selection](README_CONFIGURATION.md#channel-selection)).
 
 A server listed without a type is an asynchronous replica and needs a replication channel. A Group Replication
-member has none of its own that counts, so listed that way it holds the job with `REPLICATION_CONFIGURED`, whose
-detail ends with the hint that a Group Replication member is listed with `type: group`. To watch a member, list it
+member with no asynchronous channel of its own reports none, since the group's own channels do not count, so
+listed that way it holds the job with `REPLICATION_CONFIGURED`, whose detail ends with the hint that a Group
+Replication member is listed with `type: group`. A member that also replicates from an outside source reports that
+channel, and listed that way is judged by that channel alone. To watch a member, list it
 with [`type: group`](README_CONFIGURATION.md#servers) and the two group bounds. `validate`, `dry-run` and a run's
 start check the listing ([`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replication_type_check)). The rules for a group server are in [Group Replication](README_GROUP_REPLICATION.md).
 
