@@ -101,8 +101,11 @@ func prepareDir(o Options) (identity, error) {
 			return identity{}, fmt.Errorf("create %q: %w", filepath.Dir(dir), err)
 		}
 	} else if fi, err := os.Stat(filepath.Dir(dir)); err != nil || !fi.IsDir() {
-		return identity{}, fmt.Errorf("the parent %q of control.socket_dir %q does not exist or is not a directory: the run creates only the last element",
-			filepath.Dir(dir), dir)
+		// The way out is named with the refusal (FLD-2), and holds on Windows, which judges neither
+		// owner nor mode: letting the run create the directory comes first.
+		return identity{}, fmt.Errorf("the parent %q of control.socket_dir %q does not exist or is not a directory: the run creates only the last element. "+
+			"Create the parent, and let the run create %q. If you create that directory yourself on Unix, create it as the user that runs GoArchive, with mode 0700",
+			filepath.Dir(dir), dir, dir)
 	}
 	if err := mkdirIfAbsent(dir); err != nil {
 		return identity{}, fmt.Errorf("create control socket directory %q: %w", dir, err)
