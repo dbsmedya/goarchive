@@ -5,7 +5,9 @@ This directory contains CI/CD workflows for the project.
 ## Workflows
 
 ### 1. CI (`ci.yml`)
-**Triggers:** pushes and pull requests on `main` and `dev/goarchive-3.1`
+**Triggers:** pull requests into `main` and `dev/goarchive-3.1`, and pushes to `main`. The push
+that merges a pull request into `dev/goarchive-3.1` does not run CI again: the pull request's run
+checked the merged tree.
 
 Runs on each of those, as a **Check** job on the Go release that `go.mod`'s `toolchain`
 line pins:
@@ -14,7 +16,11 @@ line pins:
 - **Test version output:** a separate step that builds the binary and checks its version output
 
 A second job, **Logger on Windows**, runs the logger's unit tests on `windows-latest`: a release
-ships a Windows binary, where a log file's mode sets only the read-only attribute. Its one test
+ships a Windows binary, where a log file's mode sets only the read-only attribute. It runs on every
+run for `main`. On a pull request into `dev/goarchive-3.1` a first job, **Changed paths**, lets it
+run only when the change touches `internal/logger`, `internal/control`, `internal/controlpath`,
+`cmd/goarchive/cmd`, a file whose name holds `_windows`, `go.mod`, `go.sum` or `ci.yml`; when the
+base commit cannot be read, it runs. Its one test
 step, **Logger and control tests**, also runs the control socket's platform tests
 (`internal/control`, `internal/controlpath`): the file lock, socket identity, the path limit, the
 home lookup and how a connect and a close behave on Windows. It runs with `-v`, so that what the
