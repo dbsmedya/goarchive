@@ -51,9 +51,9 @@ for one with `--job`.
 
 ## `source:` / `destination:`
 
-Connection settings. Both blocks take the same options; only the destination's `job_schema` is
-used: a `source.job_schema` is accepted and ignored, and not checked against the
-[identifier rules](#identifier-rules).
+Connection settings. Both blocks take the same options except `job_schema`, which is the
+destination's only: a `source.job_schema` is refused when the file loads, since the tracking tables
+live on the destination server.
 
 | Option | Description | Default |
 |--------|-------------|---------|
@@ -63,7 +63,7 @@ used: a `source.job_schema` is accepted and ignored, and not checked against the
 | `password` | Password | — |
 | `database` | Database name | **required** |
 | `tls` | `disable`, `preferred`, `skip-verify` or `required` | `preferred` |
-| `max_connections` | Max open connections, not negative; `0` means the default. A run refuses, when it starts, a pool below 2 on the source or 3 on the destination; `validate` does not check it | `10` |
+| `max_connections` | Max open connections, not negative; `0` means the default. A pool below 2 on the source or 3 on the destination is refused when the file loads, by every command that reads it (`validate` and `dry-run` included): a run needs that many at once | `10` |
 | `max_idle_connections` | Max idle connections, not negative; `0` means the default, and never more than `max_connections` | `5` |
 
 Source and destination must be different databases

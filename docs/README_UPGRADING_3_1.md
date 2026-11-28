@@ -1,6 +1,7 @@
 # Upgrading to 3.1
 
-What changed from 3.0 in the tracking tables, and how to move a registry of jobs to 3.1. Coming from 2.x, or from
+What changed from 3.0 in the tracking tables, how to move a registry of jobs to 3.1, and the input 3.1
+refuses that 3.0 accepted. Coming from 2.x, or from
 a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
 
 **Related:** [Upgrading to 3.0](README_UPGRADING_3_0.md) · [Group Replication](README_GROUP_REPLICATION.md) ·
@@ -17,6 +18,7 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
   - [What the binary can and cannot verify](#what-the-binary-can-and-cannot-verify)
   - [A row left unconverted](#a-row-left-unconverted)
   - [The upgrade is one way](#the-upgrade-is-one-way)
+- [Configuration and flag changes](#configuration-and-flag-changes)
 
 ---
 
@@ -24,7 +26,8 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
 
 1. Stop every GoArchive process that uses the tracking schema, whatever its version.
 2. **No source of yours is a Group Replication member:** relabel the schema (step 6 of
-   [Moving from 3.0](#moving-from-30)) and nothing else. Nothing else changes for you.
+   [Moving from 3.0](#moving-from-30)) and nothing else in the tracking schema. Check your files and
+   command lines against [Configuration and flag changes](#configuration-and-flag-changes).
 3. **A source of yours is a Group Replication member:** follow every step of
    [Moving from 3.0](#moving-from-30). Most of the work is step 3, knowing each pending job's history.
 4. Run 3.1. A schema still labelled `3.0` is refused with a message that names this procedure and
@@ -152,3 +155,23 @@ complete when step 3 has classified every row of step 2, a departed member's inc
 Going back from 3.1 to 3.0 is not supported, and there is no procedure for it. A 3.0 binary
 pointed at a schema labelled `3.1` refuses it as a label it did not write: tables written by a later
 release belong to that release, so run that release, and do not drop them.
+
+---
+
+## Configuration and flag changes
+
+Three inputs that 3.0 accepted without honouring them are refused by 3.1. Each stops a file or a
+command line that worked on 3.0, and each refusal names the setting and the way out.
+
+- **`source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
+  the tracking tables live on the destination server. Remove it, and set
+  [`destination.job_schema`](README_CONFIGURATION.md#job_schema-destination-only) if that is what it
+  was meant to be.
+- **An unknown `--log-level` or `--log-format` value** is a usage error (exit 2) on every command.
+  3.0 fell back to `info` or `text`. A flag given with an empty value (`--log-level=`) is refused
+  too: leave the flag out instead. An empty `logging.level` or `logging.format` in the file still
+  means the default.
+- **A pool too small for a run**, `source.max_connections: 1` or `destination.max_connections: 1`
+  or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
+  refused it only when a run started (exit 1). `0` still means the default
+  ([`max_connections`](README_CONFIGURATION.md#source--destination)).
