@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/lock"
 )
@@ -144,7 +145,7 @@ func TestMySQLLongHold(t *testing.T) {
 			if tc.crash != "" {
 				e.killAt(t, tc.typ, orderJob, tc.crash, tc.nth)
 			}
-			e.src.SetMaxOpenConns(minSourceConnections)
+			e.src.SetMaxOpenConns(config.MinSourceConnections)
 			gate := newKillingGate(t, e, "orders")
 			cfg := e.config(t, job(t, tc.typ, orderJob))
 			cfg.Lag = gate

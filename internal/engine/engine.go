@@ -217,30 +217,22 @@ func (c *Config) checkTuning() error {
 	return nil
 }
 
-// checkPool refuses a pool too small for a run (M5-F6): a smaller one would wait forever.
+// checkPool refuses a pool too small for a run (M5-F6): a smaller one would wait forever. A loaded
+// file is refused earlier, by the same minimums (config.MinSourceConnections,
+// config.MinDestinationConnections; POOL-1); this guards a pool that was not built from one.
 func (c *Config) checkPool() error {
-	if n := c.Source.Stats().MaxOpenConnections; n > 0 && n < minSourceConnections {
+	if n := c.Source.Stats().MaxOpenConnections; n > 0 && n < config.MinSourceConnections {
 		return fmt.Errorf("engine: the source pool allows %d connections, and a run needs at least %d "+
 			"(source.max_connections): the source table locks hold one for the whole run while the batch works on another",
-			n, minSourceConnections)
+			n, config.MinSourceConnections)
 	}
-	if n := c.Destination.Stats().MaxOpenConnections; n > 0 && n < minDestinationConnections {
+	if n := c.Destination.Stats().MaxOpenConnections; n > 0 && n < config.MinDestinationConnections {
 		return fmt.Errorf("engine: the destination pool allows %d connections, and a run needs at least %d "+
 			"(destination.max_connections): the job lock holds one for the whole run while the registry, the copy "+
-			"and the heartbeat use the others", n, minDestinationConnections)
+			"and the heartbeat use the others", n, config.MinDestinationConnections)
 	}
 	return nil
 }
-
-// minSourceConnections and minDestinationConnections are the smallest pools a run can use.
-// The source: the table locks' session and one working session, the batch's reads or a
-// delete chunk's (LAG-1). The destination is kept at three (M5-F6, every gate since): the
-// job lock's session, the copy's and the heartbeat's, which run at the same time; the
-// retired root lock's slot is the heartbeat's.
-const (
-	minSourceConnections      = 2
-	minDestinationConnections = 3
-)
 
 // Run runs one job: startup, recovery, then batches until the where range is exhausted or a
 // graceful stop is requested. It returns what it did, even when it fails part way.

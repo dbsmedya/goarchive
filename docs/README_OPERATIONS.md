@@ -81,8 +81,10 @@ socket path and reads no file ([the client](README_RUNTIME_CONTROL.md#the-client
 `goarchive -v` or `goarchive --version` prints the version on one line; `goarchive version` adds
 the commit, Go version and platform.
 
-An unknown `--log-level` or `--log-format` value is not refused: the level falls back to `info`
-and the format to `text`. The same values in the file's `logging` block are refused.
+`--log-level` takes `debug`, `info`, `warn` or `error`, and `--log-format` takes `json` or `text`.
+Any other value, an empty one (`--log-level=`) included, is a usage error (exit 2) on every command,
+`version` and `--help` included: the one `Error:` line names the flag, the value and the values it
+takes. A flag not given leaves the file's `logging` block as it is.
 
 Processing settings (`batch_size`, sleeps, `sentinel_file`) have no flags
 ([how configuration is loaded](README_CONFIGURATION.md#how-configuration-is-loaded)).

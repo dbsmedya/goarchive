@@ -67,11 +67,30 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "archiver.yaml",
 		"Path to configuration file")
 
-	// Logging overrides
-	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", "",
+	// Logging overrides. Each value is judged when the command line is parsed (CLI-1), so an
+	// unknown one is a usage error on every command, version and help included, and a bad value
+	// is not hidden by a good one after it. A flag not given means no override.
+	rootCmd.PersistentFlags().Var(&checkedString{p: &logLevel, check: config.ValidateLogLevel}, "log-level",
 		"Override log level (debug, info, warn, error)")
-	rootCmd.PersistentFlags().StringVar(&logFormat, "log-format", "",
+	rootCmd.PersistentFlags().Var(&checkedString{p: &logFormat, check: config.ValidateLogFormat}, "log-format",
 		"Override log format (json, text)")
+}
+
+// checkedString is a string flag whose every value is judged by check before it is stored.
+type checkedString struct {
+	p     *string
+	check func(string) error
+}
+
+func (v *checkedString) String() string { return *v.p }
+func (v *checkedString) Type() string   { return "string" }
+
+func (v *checkedString) Set(s string) error {
+	if err := v.check(s); err != nil {
+		return err
+	}
+	*v.p = s
+	return nil
 }
 
 // effectiveJobLogging resolves the logging config for a job run with
