@@ -206,7 +206,9 @@ and an error always reaches stderr.
   `level` keeps them) go to stderr as text lines, with the live events whatever the level: a
   replication hold, the replica recovering, a stop ending a hold, the gate passing again, a sentinel
   pause and its end, recovery replaying. `file_only: true` keeps every log entry off the console;
-  the banners and errors still reach stderr.
+  the banners and errors still reach stderr. Whatever the `level`, the first entry a run appends
+  to its log file is `Run starting` with the binary's `version`
+  ([`logging:`](README_CONFIGURATION.md#logging)).
 - **The log on the console as text** (`output: stdout` or `stderr`, `format: text`): the log
   stream is plain text, with no colour codes. `--progress` adds its lines and the closing block on
   stdout.

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -205,6 +206,118 @@ func TestEmitBanners(t *testing.T) {
 	emitBanners(l, errb, []string{b})
 	if n := strings.Count(errb.String(), "verification: none"); n != 1 || strings.Contains(errb.String(), "{") {
 		t.Errorf("text stderr log: stderr %q, want one text banner", errb)
+	}
+}
+
+// logRecords parses a log's lines, JSON or text, into records with level, msg and the fields.
+func logRecords(t *testing.T, s string) []map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
+		if line == "" {
+			continue
+		}
+		rec := map[string]any{}
+		if strings.HasPrefix(line, "{") {
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("line %q: %v", line, err)
+			}
+			recs = append(recs, rec)
+			continue
+		}
+		// Text: time, level, caller, message, then the fields as one JSON object.
+		parts := strings.Split(line, "\t")
+		if len(parts) < 4 {
+			t.Fatalf("text line %q: want time, level, caller and message", line)
+		}
+		msg := parts[3]
+		if last := parts[len(parts)-1]; len(parts) > 4 && strings.HasPrefix(last, "{") {
+			if err := json.Unmarshal([]byte(last), &rec); err != nil {
+				t.Fatalf("fields of %q: %v", line, err)
+			}
+		}
+		rec["level"], rec["msg"] = strings.ToLower(parts[1]), msg
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+// TestEmitStart (FLD-0 spec §3.1, §3.3, §3.4): where a command's start entry is written, and that
+// it carries job, job_type and version and comes before the command's banners. A file log has it
+// whatever the level and with --progress, never on the tee; a console log keeps a run's entry on
+// its level, except a JSON console with --progress; validate and dry-run write one into a file only.
+func TestEmitStart(t *testing.T) {
+	const banner = "WARNING: verification: none: copied rows are not compared."
+	for _, tc := range []struct {
+		name          string
+		level, format string
+		file          bool
+		msg           string
+		progress, run bool
+		want          bool // the entry is written
+	}{
+		{"run, file, level info", "info", "json", true, "Run starting", false, true, true},
+		{"run, file, level error", "error", "json", true, "Run starting", false, true, true},
+		{"run, file, level error, progress", "error", "text", true, "Run starting", true, true, true},
+		{"run, console text, level info", "info", "text", false, "Run starting", false, true, true},
+		{"run, console text, level error", "error", "text", false, "Run starting", false, true, false},
+		{"run, console JSON, level info", "info", "json", false, "Run starting", false, true, true},
+		{"run, console JSON, level error", "error", "json", false, "Run starting", false, true, false},
+		{"run, console JSON, level error, progress", "error", "json", false, "Run starting", true, true, true},
+		{"run, console text, level info, progress", "info", "text", false, "Run starting", true, true, false},
+		{"validate, file, level error", "error", "text", true, "Validate starting", false, false, true},
+		{"dry-run, file, level error", "error", "json", true, "Dry-run starting", false, false, true},
+		{"validate, console, level info", "info", "json", false, "Validate starting", false, false, false},
+		{"dry-run, console, level info", "info", "text", false, "Dry-run starting", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.LoggingConfig{Level: tc.level, Format: tc.format, Output: "stdout"}
+			if tc.file {
+				cfg.Output = filepath.Join(t.TempDir(), "run.log")
+			}
+			var out, errb strings.Builder
+			l, err := logger.New(&cfg, logger.Options{Stdout: &out, Stderr: &errb, Tee: tc.progress})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l = l.WithJob("archive_orders")
+			emitStart(l, &errb, []string{banner}, tc.msg, jobspec.Archive, tc.progress, tc.run)
+			_ = l.Close()
+			logged := out.String()
+			if tc.file {
+				data, err := os.ReadFile(cfg.Output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				logged = string(data)
+				if strings.Contains(errb.String(), tc.msg) {
+					t.Errorf("the tee holds the start entry: %q", errb.String())
+				}
+			}
+			recs := logRecords(t, logged)
+			n := 0
+			for _, r := range recs {
+				if r["msg"] == tc.msg {
+					n++
+				}
+			}
+			if !tc.want {
+				if n != 0 {
+					t.Errorf("log holds %d %q entries, want none:\n%s", n, tc.msg, logged)
+				}
+				return
+			}
+			if n != 1 || len(recs) < 2 {
+				t.Fatalf("log holds %d %q entries in %d records, want one and the banner:\n%s", n, tc.msg, len(recs), logged)
+			}
+			e := recs[0]
+			if e["msg"] != tc.msg || e["level"] != "info" || e["job"] != "archive_orders" || e["job_type"] != "archive" || e["version"] != Version {
+				t.Errorf("first record = %v, want %q at info with job archive_orders, job_type archive, version %q", e, tc.msg, Version)
+			}
+			if recs[1]["msg"] != banner {
+				t.Errorf("second record = %v, want the banner", recs[1])
+			}
+		})
 	}
 }
 
