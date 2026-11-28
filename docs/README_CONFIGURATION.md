@@ -347,9 +347,18 @@ deleted: a mismatch rolls the batch back and stops the run. Purge copies nothing
   log collector or another user must read the log, create the file first with the mode they
   need. On Windows the file takes its folder's permissions.
 - Every entry is tagged `job=<name>`. Logs never contain credentials or DSNs.
-- A run's last entry says how it ended, with its counts: `Run completed`, `Run stopped …`, or
-  `Run failed` with the error ([the report](README_OPERATIONS.md#what-a-run-does)). Under
-  `level: error` only `Run failed` is written.
+- **In a log file, the first entry a run appends is `Run starting`**, with `job_type` and
+  `version`, the binary's version as `goarchive version` prints it. It is written whatever the
+  `level` and with `--progress`, before the banners, and never teed. `validate` and `dry-run` begin
+  what they append to a log file the same way, with `Validate starting` or `Dry-run starting`, one
+  for each job whose log they open. A console log keeps `Run starting` on its `level`; with
+  `--progress`, a JSON console writes it whatever the level and a text console has the start line
+  instead. A console log has no entry from `validate` or `dry-run`.
+- A run's last entry says how it ended, with its counts and the same `version`: `Run completed`,
+  `Run stopped …`, or `Run failed` with the error
+  ([the report](README_OPERATIONS.md#what-a-run-does)). Under `level: error` the closing entry is
+  written only for a failure, `Run failed`; in a log file the first entry a run appends is still
+  `Run starting`.
 - Preflight's advisories are warnings, so `level: error` hides them.
 
 **No log rotation.** Files are opened in append mode and held for the whole run, so rotate with
