@@ -546,7 +546,8 @@ func TestGateWaitFailureNeverCached(t *testing.T) {
 }
 
 // Case 5: hold then recover on a single-server fleet — the exact line shapes,
-// and BOTH recovery lines.
+// and BOTH recovery lines. The same cause 5s later writes no line: a hold line
+// repeats once a minute (FLD-4).
 func TestGateWaitHoldThenRecover(t *testing.T) {
 	reader := &fakeReader{responses: []readerResult{
 		okRes(stoppedSnapshot()),
@@ -562,7 +563,6 @@ func TestGateWaitHoldThenRecover(t *testing.T) {
 	decoded := h.lines()
 	wantWarns := []string{
 		"replication hold: server replica1:3306 unhealthy (channel <default>: io=Yes sql=No); job held, retrying in 5s",
-		"replication hold: server replica1:3306 unhealthy (channel <default>: io=Yes sql=No); job held, retrying in 5s (held 5s)",
 	}
 	if got := msgsAt(decoded, "warn"); !reflect.DeepEqual(got, wantWarns) {
 		t.Errorf("warn lines =\n%#v\nwant\n%#v", got, wantWarns)
@@ -604,7 +604,8 @@ func TestGateWaitTwoServersOneSick(t *testing.T) {
 }
 
 // Case 7: one server recovers while another still holds; the gate returns only
-// when the whole fleet is healthy.
+// when the whole fleet is healthy. replica1's hold 5s on writes no line inside
+// its minute (FLD-4).
 func TestGateWaitRecoveryWhileAnotherHolds(t *testing.T) {
 	a := &fakeReader{responses: []readerResult{
 		okRes(stoppedSnapshot()), okRes(stoppedSnapshot()), okRes(healthySnapshot()),
@@ -623,11 +624,8 @@ func TestGateWaitRecoveryWhileAnotherHolds(t *testing.T) {
 
 	decoded := h.lines()
 	warns := msgsAt(decoded, "warn")
-	if len(warns) != 3 {
-		t.Fatalf("warn lines = %#v, want three", warns)
-	}
-	if !strings.Contains(warns[2], "replica1:3306") || !strings.Contains(warns[2], "(held 5s)") {
-		t.Errorf("third warn = %q, want the ongoing hold for replica1", warns[2])
+	if len(warns) != 2 || !strings.Contains(warns[0], "replica1:3306") || !strings.Contains(warns[1], "replica2:3306") {
+		t.Fatalf("warn lines = %#v, want the two first hold lines and no repeat inside the minute", warns)
 	}
 	wantInfos := []string{
 		"replication recovered: server replica2:3306 healthy; held 5s",
@@ -640,14 +638,16 @@ func TestGateWaitRecoveryWhileAnotherHolds(t *testing.T) {
 }
 
 // Case 8: a cause change reports the new cause and the previous one, and does
-// NOT reset the held duration.
+// NOT reset the held duration. It is written at once, inside the minute of the
+// first line, and starts the minute again: the new cause is written next a
+// minute after it, not a minute after the first line (FLD-4).
 func TestGateWaitCauseChange(t *testing.T) {
 	dial := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
-	reader := &fakeReader{responses: []readerResult{
-		okRes(stoppedSnapshot()),
-		errRes(dial),
-		okRes(healthySnapshot()),
-	}}
+	responses := []readerResult{okRes(stoppedSnapshot())}
+	for range 14 { // unreachable from 5s to 70s
+		responses = append(responses, errRes(dial))
+	}
+	reader := &fakeReader{responses: append(responses, okRes(healthySnapshot()))}
 	h := newGateHarness(t, 15*time.Second, reader)
 
 	if err := h.gate.WaitForLag(context.Background(), nil); err != nil {
@@ -656,8 +656,8 @@ func TestGateWaitCauseChange(t *testing.T) {
 
 	decoded := h.lines()
 	warns := msgsAt(decoded, "warn")
-	if len(warns) != 2 {
-		t.Fatalf("warn lines = %#v, want two", warns)
+	if len(warns) != 3 {
+		t.Fatalf("warn lines = %#v, want three: the first, the change at 5s, the new cause again at 65s", warns)
 	}
 	if !strings.Contains(warns[1], "unreachable") {
 		t.Errorf("second warn = %q, want the new cause", warns[1])
@@ -665,12 +665,94 @@ func TestGateWaitCauseChange(t *testing.T) {
 	if !strings.Contains(warns[1], "(was: unhealthy; held 5s)") {
 		t.Errorf("second warn = %q, want %q", warns[1], "(was: unhealthy; held 5s)")
 	}
+	if !strings.Contains(warns[2], "unreachable") || !strings.HasSuffix(warns[2], "retrying in 5s (held 1m5s)") {
+		t.Errorf("third warn = %q, want the new cause a minute after the change, held 1m5s", warns[2])
+	}
 	wantInfos := []string{
-		"replication recovered: server replica1:3306 healthy; held 10s",
-		"replication gate passed: all 1 servers healthy; job resuming after 10s held",
+		"replication recovered: server replica1:3306 healthy; held 1m15s",
+		"replication gate passed: all 1 servers healthy; job resuming after 1m15s held",
 	}
 	if got := msgsAt(decoded, "info"); !reflect.DeepEqual(got, wantInfos) {
 		t.Errorf("info lines =\n%#v\nwant\n%#v", got, wantInfos)
+	}
+}
+
+// heldFor scripts a reader: n failing probes, then healthy.
+func heldFor(n int) *fakeReader {
+	r := &fakeReader{}
+	for range n {
+		r.responses = append(r.responses, okRes(stoppedSnapshot()))
+	}
+	r.responses = append(r.responses, okRes(healthySnapshot()))
+
+	return r
+}
+
+// TestGateHoldRepeatsOnceAMinute (FLD-4): while a server's cause stays the same, its hold line is
+// written again on the first failing probe a minute or more after its last one. Probed every 5s
+// for 125s, the lines are at the first probe, at one minute and at two, each with the time held
+// so far; the probes between write none.
+func TestGateHoldRepeatsOnceAMinute(t *testing.T) {
+	reader := heldFor(26) // failing at 0s, 5s, ..., 125s
+	h := newGateHarness(t, 0, reader)
+
+	if err := h.gate.WaitForLag(context.Background(), nil); err != nil {
+		t.Fatalf("WaitForLag = %v, want nil", err)
+	}
+	const line = "replication hold: server replica1:3306 unhealthy (channel <default>: io=Yes sql=No); job held, retrying in 5s"
+	want := []string{line, line + " (held 1m0s)", line + " (held 2m0s)"}
+	if got := msgsAt(h.lines(), "warn"); !reflect.DeepEqual(got, want) {
+		t.Errorf("warn lines =\n%#v\nwant\n%#v", got, want)
+	}
+	wantInfos := []string{
+		"replication recovered: server replica1:3306 healthy; held 2m10s",
+		"replication gate passed: all 1 servers healthy; job resuming after 2m10s held",
+	}
+	if got := msgsAt(h.lines(), "info"); reader.calls != 27 || !reflect.DeepEqual(got, wantInfos) {
+		t.Errorf("reads = %d, info lines = %#v: want 27 probes, and %#v", reader.calls, got, wantInfos)
+	}
+}
+
+// TestGateHoldRepeatsOnEachServersMinute (FLD-4): two servers whose holds began at different
+// probes each repeat on their own minute: replica1 from 0s, at 60s and 120s; replica2 from 20s,
+// at 80s.
+func TestGateHoldRepeatsOnEachServersMinute(t *testing.T) {
+	a := heldFor(26) // failing at 0s to 125s
+	b := &fakeReader{}
+	for i := range 26 { // healthy at 0s to 15s, failing at 20s to 125s
+		if i < 4 {
+			b.responses = append(b.responses, okRes(healthySnapshot()))
+		} else {
+			b.responses = append(b.responses, okRes(stoppedSnapshot()))
+		}
+	}
+	b.responses = append(b.responses, okRes(healthySnapshot()))
+	h := newGateHarness(t, 0, a, b)
+
+	if err := h.gate.WaitForLag(context.Background(), nil); err != nil {
+		t.Fatalf("WaitForLag = %v, want nil", err)
+	}
+	line := func(n int) string {
+		return fmt.Sprintf("replication hold: server replica%d:3306 unhealthy (channel <default>: io=Yes sql=No); job held, retrying in 5s", n)
+	}
+	want := []string{line(1), line(2), line(1) + " (held 1m0s)", line(2) + " (held 1m0s)", line(1) + " (held 2m0s)"}
+	if got := msgsAt(h.lines(), "warn"); !reflect.DeepEqual(got, want) {
+		t.Errorf("warn lines =\n%#v\nwant\n%#v", got, want)
+	}
+}
+
+// TestGateHoldAtALongIntervalWritesEveryProbe (FLD-4): with a check_interval of two minutes and no
+// wait cut short, every failing probe is a minute or more after the last line, so each writes one.
+func TestGateHoldAtALongIntervalWritesEveryProbe(t *testing.T) {
+	h := newStoreHarness(t, 0, 10, 120, heldFor(3))
+
+	if err := h.gate.WaitForLag(context.Background(), nil); err != nil {
+		t.Fatalf("WaitForLag = %v, want nil", err)
+	}
+	const line = "replication hold: server replica1:3306 unhealthy (channel <default>: io=Yes sql=No); job held, retrying in 2m0s"
+	want := []string{line, line + " (held 2m0s)", line + " (held 4m0s)"}
+	if got := msgsAt(h.lines(), "warn"); !reflect.DeepEqual(got, want) {
+		t.Errorf("warn lines =\n%#v\nwant\n%#v", got, want)
 	}
 }
 
