@@ -145,14 +145,10 @@ func TestMySQLAPeerReturningDuringAMultiPrimaryRunChangesNothingItReports(t *tes
 	if len(banners) != 1 || !strings.HasPrefix(banners[0], "WARNING: --allow-multi-primary: the source is a member of Group Replication group ") {
 		t.Errorf("banners = %q, want one that names the case: the source is a running member of a group in multi-primary mode", banners)
 	}
-	var blocks []string
-	for _, le := range logs.All() {
-		if strings.HasPrefix(le.Message, "Group Replication:") {
-			blocks = append(blocks, le.Message)
-		}
-	}
-	if len(blocks) != 1 || !strings.Contains(blocks[0], ", ONLINE, PRIMARY, mode multi-primary; ") {
-		t.Errorf("group reports = %q, want one, with the facts as they were at the start", blocks)
+	// The mode is looked for in the report's source entry: the bypass banner also says multi-primary.
+	reports := groupReports(logs.All())
+	if len(reports) != 1 || !strings.Contains(reportLine(reports[0], "  source:"), ", ONLINE, PRIMARY, mode multi-primary; ") {
+		t.Errorf("group reports = %v, want one, with the facts as they were at the start", reports)
 	}
 	if state := testestate.MemberState(t, topology.Rejoiner); state != testestate.MemberOnline {
 		t.Errorf("gr3 is %s after the run, want ONLINE: the peer returned during it", state)
@@ -182,13 +178,9 @@ func TestMySQLAPeerReturningDuringASinglePrimaryRunDoesNotStopIt(t *testing.T) {
 	if len(banners) != 0 {
 		t.Errorf("banners = %q, want none: nothing was bypassed", banners)
 	}
-	var blocks []string
-	for _, le := range logs.All() {
-		if strings.HasPrefix(le.Message, "Group Replication:") {
-			blocks = append(blocks, le.Message)
-		}
-	}
-	if len(blocks) != 1 || !strings.Contains(blocks[0], ", ONLINE, PRIMARY, mode single-primary; ") {
-		t.Errorf("group reports = %q, want one that names single-primary mode", blocks)
+	// The mode is looked for in the report's source entry: the bypass banner also says multi-primary.
+	reports := groupReports(logs.All())
+	if len(reports) != 1 || !strings.Contains(reportLine(reports[0], "  source:"), ", ONLINE, PRIMARY, mode single-primary; ") {
+		t.Errorf("group reports = %v, want one that names single-primary mode", reports)
 	}
 }

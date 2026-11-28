@@ -118,8 +118,9 @@ func TestMySQLAMissingGrantIsRefusedBeforeAnyLock(t *testing.T) {
 	}
 }
 
-// TestMySQLARunOnAMemberLogsTheGroupReportOnce: the run's log carries the block as one entry, at
-// info level, ahead of the first batch's entries, and the run completes as it did before.
+// TestMySQLARunOnAMemberLogsTheGroupReportOnce: the run's log carries the block once, one entry per
+// line at info level (FLD-3), ahead of the first batch's entries, and the run completes as it did
+// before.
 func TestMySQLARunOnAMemberLogsTheGroupReportOnce(t *testing.T) {
 	requireGroupMemberSource(t)
 	e := newEnv(t, "grplog")
@@ -131,19 +132,25 @@ func TestMySQLARunOnAMemberLogsTheGroupReportOnce(t *testing.T) {
 	cfg.Logger = &logger.Logger{SugaredLogger: zap.New(core).Sugar()}
 	e.mustRun(t, cfg)
 
-	var entries []observer.LoggedEntry
-	for _, le := range logs.All() {
-		if strings.HasPrefix(le.Message, "Group Replication:") {
-			entries = append(entries, le)
+	reports := groupReports(logs.All())
+	if len(reports) != 1 || len(reports[0]) != 4 {
+		t.Fatalf("the log has %d group reports (%v), want one of four entries", len(reports), reports)
+	}
+	for _, le := range reports[0] {
+		if le.Level != zapcore.InfoLevel {
+			t.Errorf("the report's entry %q is at %s, want info", le.Message, le.Level)
 		}
 	}
-	if len(entries) != 1 || entries[0].Level != zapcore.InfoLevel {
-		t.Fatalf("the log has %d group reports (%v), want one at info level", len(entries), entries)
-	}
-	for _, want := range []string{"  source:      member of group ", ", ONLINE, ", "  destination: Group Replication plugin not active",
-		"  sizes:       batch_size 2, batch_delete_size 2 ("} {
-		if !strings.Contains(entries[0].Message, want) {
-			t.Errorf("the entry %q lacks %q", entries[0].Message, want)
+	for prefix, want := range map[string][]string{
+		"  source:":      {"  source:      member of group ", ", ONLINE, "},
+		"  destination:": {"  destination: Group Replication plugin not active"},
+		"  sizes:":       {"  sizes:       batch_size 2, batch_delete_size 2 ("},
+	} {
+		line := reportLine(reports[0], prefix)
+		for _, w := range want {
+			if !strings.Contains(line, w) {
+				t.Errorf("the report's %q entry %q lacks %q", prefix, line, w)
+			}
 		}
 	}
 }

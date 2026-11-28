@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/dbsmedya/goarchive/v3/internal/config"
@@ -340,11 +341,16 @@ func prepare(ctx context.Context, cfg Config) (src, dst database.ServerIdentity,
 	return src, dst, res, nil
 }
 
-// logGroupReport logs spec §4.7's Group Replication block as one entry, and nothing for a pair
+// logGroupReport logs spec §4.7's Group Replication block one entry per line, in its order and with
+// each line's leading spaces, so every line has the time and the job (FLD-3); nothing for a pair
 // with no group in it. The console of a run is not changed.
 func logGroupReport(log *logger.Logger, res *preflight.Result, proc config.ProcessingConfig) {
-	if block := res.GroupReport(proc); block != "" {
-		log.Info(block)
+	block := res.GroupReport(proc)
+	if block == "" {
+		return
+	}
+	for _, line := range strings.Split(block, "\n") {
+		log.Info(line)
 	}
 }
 

@@ -140,7 +140,7 @@ exit 1, before anything is locked, copied or replayed.
 ## What you see
 `validate`, `dry-run` and a run print one block when the source or the destination is configured
 for a group, and nothing otherwise. `validate` prints it under `PASSED`, `dry-run` ahead of the
-statement caps, and a run logs it once, as one entry:
+statement caps, and a run logs it once, one entry per line, each with its time and the job:
 
 ```text
 Group Replication:
