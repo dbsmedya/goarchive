@@ -94,8 +94,10 @@ func runValidate(c *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		// The R45 banners, as a run would print them (spec §3.4a; Codex MR R2).
-		emitStart(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, false, o.forceTriggers), "", spec.Type, false, false)
+		// The start entry into a file log (FLD-0 spec §3.3), then the R45 banners, as a run would
+		// print them (spec §3.4a; Codex MR R2). A job refused at its control line opens no log
+		// above and gets no entry.
+		emitStart(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, false, o.forceTriggers), "Validate starting", spec.Type, false, false)
 		res, err := preflight.Run(ctx, preflight.Config{
 			Source: mgr.Source, SourceDatabase: src.Schema, SourceServerUUID: src.ServerUUID,
 			Destination: mgr.Destination, DestinationDatabase: dst.Schema,

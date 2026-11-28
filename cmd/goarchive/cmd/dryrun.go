@@ -62,7 +62,7 @@ func runDryrun(c *cobra.Command, _ []string) error {
 		return err
 	}
 	defer syncLogger(log)
-	emitStart(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, o.skipPreflight, o.forceTriggers), "", spec.Type, false, false)
+	emitStart(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, o.skipPreflight, o.forceTriggers), "Dry-run starting", spec.Type, false, false)
 	ctx := context.Background()
 	mgr, err := connect(ctx, doc)
 	if err != nil {

@@ -66,21 +66,26 @@ func emitBanners(log *logger.Logger, stderr io.Writer, bs []string) {
 	}
 }
 
-// emitStart writes a command's start: its banners (emitBanners), and the start entry msg, with
-// job_type, where the logging setup puts it (FLD-0 spec §3.1, §3.3). run is a run's start; validate
-// and dry-run pass it false with an empty msg. With --progress on a JSON console log the entry stands
-// in for the start line, so it is written past the level filter (spec §3.2 C); with --progress on any
-// other log the start line (printStart, the caller's) stands in, and there is no entry.
+// emitStart writes a command's start entry msg, with job_type and the binary's version, where the
+// logging setup puts it (FLD-0 spec §3.1, §3.3), then its banners (emitBanners). run is a run's
+// start; validate and dry-run pass it false. A file log always has the entry, past the level filter
+// and never on the tee: it says which binary wrote the bytes that follow. On a console log validate
+// and dry-run write none, and a run's entry follows the level, except under --progress: on a JSON
+// console the entry stands in for the start line and is written past the level (console spec §3.2
+// C); on a text console the start line (printStart, the caller's) stands in, and there is no entry.
 func emitStart(log *logger.Logger, stderr io.Writer, bs []string, msg string, typ jobspec.Type, progress, run bool) {
-	emitBanners(log, stderr, bs)
+	fields := []any{"job_type", string(typ), "version", Version}
 	switch {
+	case log.File() != "":
+		log.Always().Infow(msg, fields...)
 	case !run:
 	case progress && log.ConsoleJSON():
-		log.Always().Infow(msg, "job_type", string(typ))
+		log.Always().Infow(msg, fields...)
 	case progress:
 	default:
-		log.Infow(msg, "job_type", string(typ))
+		log.Infow(msg, fields...)
 	}
+	emitBanners(log, stderr, bs)
 }
 
 // printStart is a run's start line (spec §3.5), with the log file when there is one.
@@ -237,8 +242,8 @@ func failureText(err error) string {
 	return err.Error()
 }
 
-// logOutcome writes a run's last log entry: how the run ended, with the report's counts when
-// the engine returned one (GH #5). The closing block reaches stdout only with --progress, so
+// logOutcome writes a run's last log entry: how the run ended, with the binary's version (FLD-0)
+// and the report's counts when the engine returned one (GH #5). The closing block reaches stdout only with --progress, so
 // without this a log file, under file_only too, would end at the last batch, and a failed run
 // would leave no entry; 2.x logged "Archive complete" for the same reason. A failure is logged
 // at error level without the stack trace the logger attaches there. A file log's closing entry
@@ -247,7 +252,7 @@ func failureText(err error) string {
 // the entry is the closing block. changes is the runtime-changes line, the closing block's too, carried
 // as a field when the run accepted a change.
 func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err error, always bool, changes string) {
-	fields := []any{"job_type", string(typ)}
+	fields := []any{"job_type", string(typ), "version", Version}
 	if changes != "" {
 		fields = append(fields, "runtime_changes", changes)
 	}
