@@ -10,9 +10,10 @@ on:
 
 jobs:
   # Whether the Windows job has anything to test in this change. A run for main always has: a
-  # release ships from there. Elsewhere it has when the change touches the packages that job
-  # tests, a Windows-only file, the module files or this workflow. When the base commit cannot be
-  # read, the job runs.
+  # release ships from there. Elsewhere it has when the change touches anything under cmd/ or
+  # internal/, the module files or this workflow, both sides of a rename included. A decision that
+  # cannot be made (no base, a base that cannot be read, a comparison that fails, this job failing)
+  # runs the job.
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
@@ -31,9 +32,13 @@ jobs:
           TARGET: ${{ github.base_ref || github.ref_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          # windows=false only after a comparison that succeeded and found no change in the
+          # paths below. Every other outcome runs the Windows job.
           windows=true
           if [ "$TARGET" != "main" ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "$BASE" HEAD | grep -Eq '^(internal/(logger|control|controlpath)/|cmd/goarchive/cmd/|go\.mod$|go\.sum$|\.github/workflows/ci\.yml$)|_windows'; then
+            status=0
+            git diff --quiet --no-renames "$BASE" HEAD -- cmd internal go.mod go.sum .github/workflows/ci.yml || status=$?
+            if [ "$status" -eq 0 ]; then
               windows=false
             fi
           fi
@@ -79,7 +84,7 @@ jobs:
   logger-windows:
     name: Logger on Windows
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.windows != 'false' }}
     runs-on: windows-latest
 
     steps:

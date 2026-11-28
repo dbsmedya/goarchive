@@ -18,9 +18,9 @@ line pins:
 A second job, **Logger on Windows**, runs the logger's unit tests on `windows-latest`: a release
 ships a Windows binary, where a log file's mode sets only the read-only attribute. It runs on every
 run for `main`. On a pull request into `dev/goarchive-3.1` a first job, **Changed paths**, lets it
-run only when the change touches `internal/logger`, `internal/control`, `internal/controlpath`,
-`cmd/goarchive/cmd`, a file whose name holds `_windows`, `go.mod`, `go.sum` or `ci.yml`; when the
-base commit cannot be read, it runs. Its one test
+run only when the change touches anything under `cmd/` or `internal/`, `go.mod`, `go.sum` or
+`ci.yml`, both sides of a rename included. A decision that cannot be made (no base, a base commit
+that cannot be read, a comparison that fails, or the **Changed paths** job failing) runs it. Its one test
 step, **Logger and control tests**, also runs the control socket's platform tests
 (`internal/control`, `internal/controlpath`): the file lock, socket identity, the path limit, the
 home lookup and how a connect and a close behave on Windows. It runs with `-v`, so that what the
