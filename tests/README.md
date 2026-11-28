@@ -90,11 +90,18 @@ A full gate takes about nine minutes of the dedicated estate.
 Every change runs `make check`, and the table below adds what its paths need. Each check runs where
 it tests something the change touched, once, on the commit that survives review.
 
-**Reviews come first.** A behaviour change gets its spec and lite plan from the Fable 5.2 agent
-before the code. Each change gets Codex's MR verdict before it is merged into `dev/goarchive-3.1`.
-A fix changes the commit, so the local checks run after the review: a check run before the review
-is spent on a commit that does not ship. A finding from a check is fixed the same way and goes back
-to Codex as a re-review of the fix alone.
+**Reviews come first.** A change is built from a plan that has been reviewed before the code is
+written, and the code is read against that plan before it is merged into its prerelease's branch;
+the whole diff of a prerelease is reviewed once, before its pull request (`CLAUDE.md` →
+*Development flow*). A fix changes the commit, so the local checks run after the review: a check
+run before the review is spent on a commit that does not ship.
+
+**One gate per prerelease.** A prerelease's branch gets one full local gate on its final commit,
+and CI on its pull request into `dev/goarchive-3.1`. A change's own branch runs only what the table
+below gives it. *Gate verify* and *Matrix verify* run for a prerelease only when one of its changes
+touches a statement GoArchive sends, a server variable it reads, the dbsgomysql pin or the estate;
+they run in full for the last beta or the release candidate and on the dev→main PR. A green gate
+or estate run stands across a later change to documents only.
 
 **The change decides the checks.** A change needs every row that its diff from `dev/goarchive-3.1`
 touches, on its final commit; a mixed change needs the union:
@@ -106,15 +113,14 @@ touches, on its final commit; a mixed change needs the union:
 | Tests only | `*_test.go` | `make check`, and the changed packages' tests under `-tags=integration` on the estate |
 | Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, the `Makefile`'s test targets | `make check`; a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. The matrix and gate runs are the dev→main PR's (*The full matrix runs on GitHub*) |
 | The estate and E2E | `tests/compose.yml`, `tests/compose.group.yml`, `tests/dot.env`, `tests/dot.env.group`, `tests/docker_files/`, `tests/e2e/`, `tests/configs/`, `tests/fixtures/`, `tests/sakila-db/` | `make check`, and the changed packages' tests under `-tags=integration` on the estate; a full local gate when `run-gate.sh` or a command it runs changed. The E2E runs are the dev→main PR's *Gate verify* |
-| Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the changed packages' tests under `-tags=integration` on the estate. The dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate |
+| Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the tests of the changed behaviour, by name, under `-tags=integration` on the estate where they need a server. The whole packages and the E2E run in the prerelease's one gate; the dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate on every image |
 | Build and packaging | the `Makefile`'s build and release targets, `Dockerfile`, `.dockerignore`, `.github/workflows/release.yml`, `docker.yml` | `make check`. The dev→main PR's CI, Docker, *Gate verify* and *Matrix verify* runs, and the release procedure's artifact checks |
 | A release | the version bump | `make check`. The dev→main PR that contains the bump runs CI, Docker, *Gate verify* and *Matrix verify* on its head SHA, and the release procedure's artifact checks |
 | Any other path | | no exemption: the gate plan classifies it into a row above before the work goes on, and a review that finds a path the plan left out treats it as a finding |
 
 **Baselines.** The integration inventory and gate timings in `tests/AGENTS.md` (*Measured baselines*)
-are re-measured once per dev→main PR, when tests were added or removed since the last measurement:
-from that PR's *Gate verify* integration counts, or from a local `gate-agent` run on its head SHA
-when the operator asks.
+are re-measured after each prerelease's gate, from that run, in a commit that changes documents
+only; and at the dev→main PR from its *Gate verify* integration counts.
 
 **Each plan carries a gate plan.** It names, for each task, the check that exercises the task's
 change, and the change's local checks from the table, so the checks are planned with the work.
