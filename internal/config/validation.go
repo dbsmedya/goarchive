@@ -87,7 +87,14 @@ func (c *Config) validateDatabase(prefix string, db *DatabaseConfig) ValidationE
 		})
 	}
 
-	// job_schema is destination-only; source ignores it.
+	// job_schema is destination-only: on the source it is refused, not ignored (CFG-1).
+	if prefix == "source" && db.JobSchema != "" {
+		errors = append(errors, ValidationError{
+			Field: prefix + ".job_schema",
+			Message: "is not a source setting: the tracking tables live on the destination server; " +
+				"set destination.job_schema instead",
+		})
+	}
 	if prefix == "destination" && db.JobSchema != "" && !sqlutil.IsSimpleIdentifier(db.JobSchema) {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".job_schema",
