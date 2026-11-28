@@ -168,7 +168,7 @@ Do not restate behavior here. When behavior changes, update the owning file belo
 ### Where behavior lives in code
 
 The one thing `docs/` structurally cannot carry is internal symbols, for navigation. Each package holds
-its own map, a `CLAUDE.md` beside its code, loaded when a file of that package is read: `cmd/goarchive/cmd`, `internal/config`, `internal/control`, `internal/controlpath`, `internal/database`, `internal/engine`, `internal/key`, `internal/lock`, `internal/logger`, `internal/preflight`, `internal/replication`, `internal/tracking`, `internal/tuning` and `internal/types`. A change that adds or moves a behaviour updates its package's map in the same commit.
+its own map, a `CLAUDE.md` beside its code, loaded when a file of that package is read: `cmd/goarchive/cmd`, `internal/config`, `internal/control`, `internal/controlpath`, `internal/database`, `internal/engine`, `internal/key`, `internal/lock`, `internal/logger`, `internal/preflight`, `internal/replication`, `internal/tracking`, `internal/tuning` and `internal/types`. The maps of the packages a run touched are brought up to date before its gate by the `symbol-mapping-agent` (`.claude/agents/symbol-mapping-agent.md`); a package the run did not touch needs no revision.
 
 > **Do not rename a doc heading that an error message names.** Operators are pointed at those
 > headings by name, in `docs/README_LIMITATIONS.md`, `README_OPERATIONS.md`, `README_JOBS_SCHEMA.md`,
