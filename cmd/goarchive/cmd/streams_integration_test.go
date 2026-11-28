@@ -86,6 +86,16 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// firstRunStarting checks that the first entry a run appended to its log file is Run starting, at
+// info, with the binary's version (FLD-0 spec §3.1): the file is fresh, so its first line.
+func firstRunStarting(t *testing.T, log string) {
+	t.Helper()
+	recs := logRecords(t, log)
+	if len(recs) == 0 || recs[0]["msg"] != "Run starting" || recs[0]["level"] != "info" || recs[0]["version"] != Version {
+		t.Errorf("the log file's first entry is not Run starting at info with version %q:\n%s", Version, log)
+	}
+}
+
 // TestMySQLOutputStandard (console-output spec §3): what each logging setup prints, per
 // stream, for a real run.
 func TestMySQLOutputStandard(t *testing.T) {
@@ -108,6 +118,7 @@ func TestMySQLOutputStandard(t *testing.T) {
 				t.Errorf("log file lacks %q:\n%s", w, log)
 			}
 		}
+		firstRunStarting(t, log)
 	})
 
 	t.Run("A with progress", func(t *testing.T) {
@@ -124,6 +135,7 @@ func TestMySQLOutputStandard(t *testing.T) {
 		if code != 0 || strings.Contains(out, "{") || errOut != "" {
 			t.Errorf("code %d, stdout %q, stderr %q: want 0, no JSON, nothing on stderr", code, out, errOut)
 		}
+		firstRunStarting(t, readAll(t, logPath))
 	})
 
 	t.Run("A with progress and a pause", func(t *testing.T) {
@@ -179,6 +191,11 @@ func TestMySQLOutputStandard(t *testing.T) {
 		}
 		if !strings.HasPrefix(errOut, "WARNING: verification: none") || strings.Contains(errOut, "{") {
 			t.Errorf("stderr = %q, want the plain banner", errOut)
+		}
+		for _, r := range logRecords(t, out) {
+			if r["msg"] == "Run starting" && r["version"] != Version {
+				t.Errorf("Run starting = %v, want version %q", r, Version)
+			}
 		}
 	})
 
