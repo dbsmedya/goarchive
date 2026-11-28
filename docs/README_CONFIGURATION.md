@@ -156,8 +156,9 @@ The 2.0 `replica:` block and `safety.lag_threshold` / `safety.check_interval` ar
 A `type: group` server needs both group bounds above. The listing is checked by
 [`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replication_type_check) in `validate`, `dry-run` and a
 run's start: its plugin must be active, with a group name, and the source's own group when the source is a
-member. A member listed without a type is an asynchronous server with no channel to gate on, and holds the job
-([Replication gating](README_OPERATIONS.md#replication-gating)).
+member. A member with no asynchronous channel of its own, listed without a type, is an asynchronous server with
+no channel to gate on, and holds the job; a member that also replicates from an outside source, listed that way,
+is judged by that channel ([Replication gating](README_OPERATIONS.md#replication-gating)).
 
 The gate judges a group server by what the group says of itself: the state of every member of its view and the size of
 the applier and certification queues, against the two bounds above, and not by a lag
