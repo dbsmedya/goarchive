@@ -79,6 +79,14 @@ func (c *Config) validateDatabase(prefix string, db *DatabaseConfig) ValidationE
 			Message: "max_connections cannot be negative",
 		})
 	}
+	// A pool too small for any run is refused when the file loads (POOL-1), so validate and
+	// dry-run refuse it too; 0 means the default.
+	if least, why := poolMinimum(prefix); db.MaxConnections > 0 && db.MaxConnections < least {
+		errors = append(errors, ValidationError{
+			Field:   prefix + ".max_connections",
+			Message: fmt.Sprintf("max_connections is %d, and a run needs at least %d: %s", db.MaxConnections, least, why),
+		})
+	}
 
 	if db.MaxIdleConnections < 0 {
 		errors = append(errors, ValidationError{
@@ -371,6 +379,24 @@ func ValidateSleepSeconds(v float64) error { return validateSleep("sleep_seconds
 
 // ValidateDeleteSleepSeconds judges a delete_sleep_seconds value by the same rule.
 func ValidateDeleteSleepSeconds(v float64) error { return validateSleep("delete_sleep_seconds", v) }
+
+// MinSourceConnections and MinDestinationConnections are the smallest pools a run can use, checked
+// when the file loads and again by the engine on the pools it is given. The source: the table locks'
+// session and one working session, the batch's reads or a delete chunk's (LAG-1). The destination is
+// kept at three (M5-F6, every gate since): the job lock's session, the copy's and the heartbeat's,
+// which run at the same time; the retired root lock's slot is the heartbeat's.
+const (
+	MinSourceConnections      = 2
+	MinDestinationConnections = 3
+)
+
+// poolMinimum is the smallest max_connections of a database block, and why.
+func poolMinimum(prefix string) (int, string) {
+	if prefix == "source" {
+		return MinSourceConnections, "the source table locks hold one for the whole run while the batch works on another"
+	}
+	return MinDestinationConnections, "the job lock holds one for the whole run while the registry, the copy and the heartbeat use the others"
+}
 
 // ValidateLogLevel judges a log level (CLI-1): the named values only, the empty string refused.
 // The file calls it for a non-empty logging.level, the --log-level flag for every value it is given.
