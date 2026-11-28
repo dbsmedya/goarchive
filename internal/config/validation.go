@@ -372,6 +372,25 @@ func ValidateSleepSeconds(v float64) error { return validateSleep("sleep_seconds
 // ValidateDeleteSleepSeconds judges a delete_sleep_seconds value by the same rule.
 func ValidateDeleteSleepSeconds(v float64) error { return validateSleep("delete_sleep_seconds", v) }
 
+// ValidateLogLevel judges a log level (CLI-1): the named values only, the empty string refused.
+// The file calls it for a non-empty logging.level, the --log-level flag for every value it is given.
+func ValidateLogLevel(v string) error {
+	switch v {
+	case "debug", "info", "warn", "error":
+		return nil
+	}
+	return fmt.Errorf("must be 'debug', 'info', 'warn' or 'error'")
+}
+
+// ValidateLogFormat judges a log format by the same rule: 'json' or 'text'.
+func ValidateLogFormat(v string) error {
+	switch v {
+	case "json", "text":
+		return nil
+	}
+	return fmt.Errorf("must be 'json' or 'text'")
+}
+
 // maxDurationNanoseconds is the largest duration, math.MaxInt64 nanoseconds, as a float64: the
 // integer is not representable and rounds up to 2^63, so a converted value must be strictly
 // below it to fit.
@@ -415,16 +434,16 @@ func (c *Config) validateSafety() ValidationErrors {
 func validateLoggingConfig(lc LoggingConfig, prefix string) ValidationErrors {
 	var errors ValidationErrors
 
-	validLevels := map[string]bool{"debug": true, "info": true, "warn": true, "error": true, "": true}
-	if !validLevels[lc.Level] {
+	// An empty value means the default, or in a job's block the global block's value: only a
+	// non-empty one is judged, by the rule the --log-level and --log-format flags share.
+	if lc.Level != "" && ValidateLogLevel(lc.Level) != nil {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".level",
 			Message: "level must be 'debug', 'info', 'warn', or 'error'",
 		})
 	}
 
-	validFormats := map[string]bool{"json": true, "text": true, "": true}
-	if !validFormats[lc.Format] {
+	if lc.Format != "" && ValidateLogFormat(lc.Format) != nil {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".format",
 			Message: "format must be 'json' or 'text'",

@@ -44,6 +44,9 @@ func resetFlags(c *cobra.Command) {
 	}
 	c.PersistentFlags().VisitAll(reset)
 	c.Flags().VisitAll(reset)
+	// The two logging flags refuse the empty string, their default, so Set(DefValue) above leaves
+	// the last override in place (CLI-1): their variables are cleared here.
+	logLevel, logFormat = "", ""
 	for _, sub := range c.Commands() {
 		resetFlags(sub)
 	}
