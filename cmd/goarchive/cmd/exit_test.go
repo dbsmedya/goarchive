@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -109,6 +110,63 @@ func TestMainStreams(t *testing.T) {
 	out, errOut, code := mainStreams(t)
 	if code != 0 || !strings.Contains(out, "Usage:") || errOut != "" {
 		t.Errorf("no arguments: code %d, stdout %q, stderr %q; want help on stdout and 0", code, out, errOut)
+	}
+}
+
+// TestMainRefusesAnUnknownLoggingFlag (CLI-1): an unknown --log-level or --log-format value is a
+// usage error on every command, judged when the command line is parsed: beside --version, which
+// runs no command, a bad value is not hidden by a good one after it; beside --help, an explicitly
+// empty value is refused. Each exits 2 with nothing on stdout and one line on stderr that names the
+// flag, the value and the values the flag takes. Known values are accepted and take effect: a
+// console log at level error in text, given --log-level=info --log-format=json, writes the run's
+// Run starting as a JSON object at info.
+func TestMainRefusesAnUnknownLoggingFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args        []string
+		flag, value string
+		takes       []string
+	}{
+		{[]string{"--log-level=trace", "--log-level=info", "--version"}, "--log-level", "trace", []string{"debug", "info", "warn", "error"}},
+		{[]string{"archive", "--help", "--log-format="}, "--log-format", "", []string{"json", "text"}},
+	} {
+		out, errOut, code := mainStreams(t, tc.args...)
+		if code != 2 || out != "" || strings.Count(errOut, "\n") != 1 || !strings.HasPrefix(errOut, "Error: ") {
+			t.Errorf("%v: code %d, stdout %q, stderr %q; want 2, nothing on stdout and one Error: line", tc.args, code, out, errOut)
+			continue
+		}
+		for _, w := range append([]string{tc.flag, `"` + tc.value + `"`}, tc.takes...) {
+			if !strings.Contains(errOut, w) {
+				t.Errorf("%v: stderr %q does not name %s", tc.args, errOut, w)
+			}
+		}
+	}
+	// The run then fails to connect; how it fails does not matter here.
+	cfg := writeConfig(t, unreachable+"logging:\n  level: error\n  format: text\n  output: stdout\n")
+	out, errOut, _ := mainStreams(t, "purge", "-c", cfg, "--job", "purge_old", "--log-level=info", "--log-format=json")
+	seen := false
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) == nil && e["msg"] == "Run starting" && e["level"] == "info" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Errorf("known values: stdout %q, stderr %q; want Run starting as a JSON object at info", out, errOut)
+	}
+}
+
+// TestMainRefusesASmallPoolAtLoad (POOL-1): a destination pool of 2 is refused when the file loads,
+// exit 2, naming the field, before the run opens its log.
+func TestMainRefusesASmallPoolAtLoad(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	body := strings.Replace(unreachable, "  database: dst\n", "  database: dst\n  max_connections: 2\n", 1)
+	cfg := writeConfig(t, body+"logging:\n  output: "+logPath+"\n")
+	out, errOut, code := mainStreams(t, "purge", "-c", cfg, "--job", "purge_old")
+	if code != 2 || out != "" || !strings.Contains(errOut, "destination.max_connections") {
+		t.Errorf("code %d, stdout %q, stderr %q; want 2 and the field named", code, out, errOut)
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Errorf("the job's log file exists (%v), want it never created", err)
 	}
 }
 

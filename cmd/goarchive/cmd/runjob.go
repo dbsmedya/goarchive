@@ -140,14 +140,9 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 		}
 	}()
 	out, stderr := c.OutOrStdout(), c.ErrOrStderr()
-	emitBanners(log, stderr, banners(doc, typ, verification, o.skipPreflight, o.forceTriggers))
-	switch {
-	case entries:
-		log.Always().Infow("Run starting", "job_type", string(typ))
-	case progress > 0:
+	emitStart(log, stderr, banners(doc, typ, verification, o.skipPreflight, o.forceTriggers), "Run starting", typ, progress > 0, true)
+	if progress > 0 && !entries {
 		printStart(out, o.job, typ, log.File())
-	default:
-		log.Infow("Run starting", "job_type", string(typ))
 	}
 	// failed prints the failure summary (setups A and B, spec §3.4a): on stderr without
 	// --progress; with it, on stdout in place of the closing block, which needs a report. The

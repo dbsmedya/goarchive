@@ -51,9 +51,9 @@ for one with `--job`.
 
 ## `source:` / `destination:`
 
-Connection settings. Both blocks take the same options; only the destination's `job_schema` is
-used: a `source.job_schema` is accepted and ignored, and not checked against the
-[identifier rules](#identifier-rules).
+Connection settings. Both blocks take the same options except `job_schema`, which is the
+destination's only: a `source.job_schema` is refused when the file loads, since the tracking tables
+live on the destination server.
 
 | Option | Description | Default |
 |--------|-------------|---------|
@@ -63,7 +63,7 @@ used: a `source.job_schema` is accepted and ignored, and not checked against the
 | `password` | Password | — |
 | `database` | Database name | **required** |
 | `tls` | `disable`, `preferred`, `skip-verify` or `required` | `preferred` |
-| `max_connections` | Max open connections, not negative; `0` means the default. A run refuses, when it starts, a pool below 2 on the source or 3 on the destination; `validate` does not check it | `10` |
+| `max_connections` | Max open connections, not negative; `0` means the default. A pool below 2 on the source or 3 on the destination is refused when the file loads, by every command that reads it (`validate` and `dry-run` included): a run needs that many at once | `10` |
 | `max_idle_connections` | Max idle connections, not negative; `0` means the default, and never more than `max_connections` | `5` |
 
 Source and destination must be different databases
@@ -156,8 +156,9 @@ The 2.0 `replica:` block and `safety.lag_threshold` / `safety.check_interval` ar
 A `type: group` server needs both group bounds above. The listing is checked by
 [`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replication_type_check) in `validate`, `dry-run` and a
 run's start: its plugin must be active, with a group name, and the source's own group when the source is a
-member. A member listed without a type is an asynchronous server with no channel to gate on, and holds the job
-([Replication gating](README_OPERATIONS.md#replication-gating)).
+member. A member with no asynchronous channel of its own, listed without a type, is an asynchronous server with
+no channel to gate on, and holds the job; a member that also replicates from an outside source, listed that way,
+is judged by that channel ([Replication gating](README_OPERATIONS.md#replication-gating)).
 
 The gate judges a group server by what the group says of itself: the state of every member of its view and the size of
 the applier and certification queues, against the two bounds above, and not by a lag
@@ -347,9 +348,19 @@ deleted: a mismatch rolls the batch back and stops the run. Purge copies nothing
   log collector or another user must read the log, create the file first with the mode they
   need. On Windows the file takes its folder's permissions.
 - Every entry is tagged `job=<name>`. Logs never contain credentials or DSNs.
-- A run's last entry says how it ended, with its counts: `Run completed`, `Run stopped …`, or
-  `Run failed` with the error ([the report](README_OPERATIONS.md#what-a-run-does)). Under
-  `level: error` only `Run failed` is written.
+- **In a log file, the first entry a run appends is `Run starting`**, with `job_type` and
+  `version`, the binary's version as `goarchive version` prints it. It is written whatever the
+  `level` and with `--progress`, before the banners, and never teed. `validate` and `dry-run` begin
+  what they append to a log file the same way, with `Validate starting` or `Dry-run starting`, one
+  for each job whose log they open. A console log keeps `Run starting` on its `level`; with
+  `--progress`, a JSON console writes it whatever the level and a text console has the start line
+  instead. On a console log `validate` and `dry-run` write no start entry; their banners are still
+  written there.
+- A run's last entry says how it ended, with its counts and the same `version`: `Run completed`,
+  `Run stopped …`, or `Run failed` with the error
+  ([the report](README_OPERATIONS.md#what-a-run-does)). Under `level: error` the closing entry is
+  written only for a failure, `Run failed`, except on a JSON console with `--progress`, where it is
+  written whatever the level; in a log file the first entry a run appends is still `Run starting`.
 - Preflight's advisories are warnings, so `level: error` hides them.
 
 **No log rotation.** Files are opened in append mode and held for the whole run, so rotate with

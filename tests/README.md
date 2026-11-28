@@ -566,6 +566,13 @@ platform tests too (`internal/control`, `internal/controlpath`, with `-v` so tha
 probes saw is in the log): the file lock, the identity of a socket file, a stale socket, the path
 limit, the home lookup, and how a connect and a close behave.
 
+The Windows job runs on every CI run for `main`. On a pull request into `dev/goarchive-3.1` it runs
+only when the change touches anything under `cmd/` or `internal/`, `go.mod`, `go.sum` or `ci.yml`
+itself, both sides of a rename included (the **Changed paths** job decides; a decision that cannot
+be made, such as a base commit it cannot read, a comparison that fails or that job failing, runs
+the Windows job). CI runs on pull requests into `main` and `dev/goarchive-3.1` and on pushes to
+`main`: the push that merges a pull request into `dev/goarchive-3.1` does not run it again.
+
 #### The control socket's platform tests
 
 These two packages hold the facts the control socket relies on, so some tests need a host that a plain

@@ -164,77 +164,28 @@ agent is given a SHA only when a change's local checks call for a full gate
 ## Measured baselines
 
 Measured by their runners, never calculated from a diff. The coordinator updates this section
-after the runner reports; a gate agent never edits it.
+after the runner reports; a gate agent never edits it. Each item holds its latest measurement
+only; the earlier ones are in this file's git history.
 
-- **Integration inventory:** `PASS=1455 FAIL=0 SKIP=7`, measured by the integration runner
-  (`tests/scripts/run-tests.sh --setup --integration-only`, the gate's integration stage) on
-  2026-10-19 (RC-2 PR 2, at `bbd27c3`, gate run `20261019T133233Z-55539`). The runner counts every
-  test the `integration` tag compiles, unit tests included, in the product packages
-  (`tests/harness` is not among them): that PR added `TestCommandHelpTexts`. It was 1454 before
-  (RC-2 PR 1, at `ba927e4`, gate run `20261019T122146Z-63595`): that PR added
-  `TestSchemaErrorLabelRemedy`. It was 1453
-  before (RC-1 PR 2, at `6823fbf`, gate run `20261018T192611Z-51303`): that PR added `TestOpenPoolGlobals` (18 with its subtests),
-  `TestOpenPoolClassifiesFailures` (7), `TestConnectWithRetryClassifiesFailures` (6) and
-  `TestConnectWithRetryRetriesAnUnparsableDSN`. It was 1421 before (RC-1 PR 1, at `6f7789e`): that
-  PR added `TestMySQLRecoveryRefusesALateRowUnderAGoneRoot`. It was 1420 before (the JSN-1 PR, at
-  `eac40e0`, gate run `20261018T134602Z-71403`): that PR added `TestMySQLJSONVerification` (11 with its
-  subtests), `TestJSONVerification` (10), `TestMySQLCountWarnings` (4),
-  `TestColumnMetadataMarksJSON` and `TestVerificationErrorJSONHint`. It was 1393 before (the beta.3
-  charset-check PR, at `ad3afa6` with its docs): that PR added `TestBuildDSNPinsCharset`,
-  `TestEnsureSessionCharset` (10 with its subtests), `TestWarningsConnectorChecksCharset`,
-  `TestMySQLSessionCharset` (3), `TestColumnCharsets` (12), `TestMySQLColumnCharsetRefusal` (3),
-  `TestMySQLCharsetRoundTrip` (3) and `TestMySQLInitConnectCharset`, whose two subtests run only
-  under the matrix row `init_connect_set_names` and skip on the estate. It was 1359 before (the
-  beta.3 image-nonroot PR, at `7eb8017`): that PR added `TestFetchNotes` and
-  `TestMySQLExplainSubquerySort`. It was 1357 before (the beta.3 audit-review-1 PR, at `97a8046`): that PR added `TestRecurringRootError`, `TestLogInsertError`,
-  `TestMySQLRecurringRoot` (6 with its subtests) and two `TestMySQLExitCodes` subtests. It was
-  1347 before (the beta.2 PRC-1 PR, at `51154dc`): PRC-1 added `TestEstimateRoots` (28 with its subtests) and
-  `TestMySQLProgress/an_estimate,_not_a_count`. It was 1318 before (the beta.2 PKT-1 PR, at
-  `0b5b0f9`), and `SKIP=4` before that (the beta.2 TRK-1 PR, at `b53d157`): PKT-1 added
-  `TestMySQLArchiveValueLargerThanThePacket`, which runs only under the matrix row
-  `max_allowed_packet_dst_4m` and skips on the estate, whose two servers have the same packet.
-  Before TRK-1 it was 1306 (the beta.2 LAG-1 PR, at `54e7b3f`): TRK-1 added four
-  `internal/tracking` schema-lock tests and `TestSchemaLockedErrorMessage`, and in
-  `internal/lock` `TestMySQLWait` (5 rows) and `TestMySQLWaitUnderAStatementTimer`. Re-measure
-  after adding or removing tagged tests.
+- **Integration inventory, plain estate:** `PASS=2585 FAIL=0 SKIP=69` on each of the six images,
+  measured by *Gate verify* run 44011678235 on 2026-11-17, at `0edaf64`. A local run's counts
+  differ from GitHub's by the tests that skip there (`tests/README.md` → *The full matrix runs on
+  GitHub*). The runner counts every test the `integration` tag compiles, unit tests included, in
+  the product packages (`tests/harness` is not among them). Re-measure after adding or removing
+  tagged tests.
 - **Gate duration:** the whole gate must finish within 900 s (15 min), a ceiling the verdict
-  checks from `run.tsv` (step 5; RVG-3, beta.3). Until then it had to fit one 600-second Bash call,
-  a limit set by the tool, not the gate. The first measured run took
-  443 s. Later gates took 450–472 s (466 s at `e4ef55d`, run `20261014T201816Z-82233`, on this
-  inventory), and one under host load 515 s, leaving about 85 s; 430 s at `8030861` (run
-  `20261015T115700Z-38140`, 1279 inventory); 416–421 s on the 1281 inventory (runs
-  `20261015T122959Z-91592` and `20261015T140444Z-16700`, PR #136); 453–482 s on the 1301 inventory
-  (runs `20261015T175855Z-14594`, `20261015T183440Z-34044`, `20261015T193313Z-64295`, the LAG-1 PR);
-  476 s on the 1306 inventory (run `20261015T201205Z-26156`, LAG-1's final SHA); 488–498 s on the
-  1318 inventory (run `20261016T102019Z-33223`, 498 s, TRK-1's final SHA); 445–452 s with the
-  validation demos 18 and 19 (runs `20261016T122705Z-2588` and `20261016T123636Z-27187`, TRG-1);
-  504–547 s with the packet row's test (run `20261016T152044Z-29845`, 504 s, PKT-1's final SHA;
-  `a0c2c4b` 505 s; `3225cab` 547 s under host load); 502–546 s with the verify split (run
-  `20261016T162237Z-37397`, 502 s, RVG-1a+b's final SHA; run `20261016T155024Z-12353`, 546 s
-  under host load); 518 s on the 1341 inventory (run `20261016T201612Z-86110`, PRC-1 at
-  `80e2f41`); 531 s on the 1393 inventory (run `20261018T041536Z-15387`, CHS-1's final SHA); 555 s
-  on the 1420 inventory (run `20261018T134602Z-71403`, JSN-1's final SHA); 495 s on the 1453
-  inventory (run `20261018T192611Z-51303`, RC-1 PR 2's final SHA); 522 s on the same inventory (run
-  `20261019T091027Z-72180`, the RC-1 release); 539 s on the 1454 inventory (run
-  `20261019T122146Z-63595`, RC-2 PR 1); 536 s on the 1455 inventory (run `20261019T133233Z-55539`,
-  RC-2 PR 2); 570 s on the 1347 inventory (run `20261016T203025Z-19981`, PRC-1's final SHA, with
-  another engine test run on the machine); record each new measurement
-  here, since the margin shrinks as tests are added.
-- **The group estate's gate (GRG-1):** the gate with `TOPOLOGY=group` and `tests/.env.group` loaded, as the two
-  parts `run-gate.sh --part integration` and `--part e2e`, is measured once per dev→main PR like the other
-  baselines, from *Gate verify*'s `integration-group` and `e2e-group` jobs (one image per series), or from a local run
-  from the main checkout when the operator asks. It has its own inventory and times: the 900 s ceiling above is the
-  whole plain gate's, and the group estate's integration stage runs one package at a time. The first
-  measurement (C10, at `1919cbf`, 8.4.13, a Mac, one part at a time): the integration part
-  `PASS=2685 FAIL=0 SKIP=10` in 612 s (the static stages 8 s, the unit stage 62 s, the setup and the integration stage
-  542 s; run `20261116T225417Z-30688`), and the e2e part `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in 367 s
-  (run `20261116T230455Z-49179`): 979 s for both. At the same SHA the plain estate's e2e part took 321 s with the
-  same counts (run `20261116T231136Z-55139`). The PR's numbers replace these.
-- **Release verify on GitHub** (beta.1; split in beta.2 into *Matrix verify* and *Gate verify*):
-  the first green run, 38602481533 on 2026-10-14 (beta.1 PR 4, at `ae06474`), took 19 minutes for
-  41 jobs. Gates took 15–18 min each, with integration
-  `PASS=1209 FAIL=0 SKIP=5` on all six images; that is the local inventory less
-  `TestSetupGracefulShutdown_TwoPhase`, which skips where `CI=true`. Matrix rows took 1–3 min each
-  against `MX_TIMEOUT` 6m; 33/33 OK. The first split runs, at `770df69` (beta.2 RVG-1a+b): *Matrix
-  verify* 38931438357, 36 jobs, 34/34 rows OK, 8 min 18 s; *Gate verify* 38931452843, 8 jobs, 6/6
-  gates certified (integration `PASS=1317 FAIL=0 SKIP=6` on each image), 21 min 32 s.
+  checks from `run.tsv` (step 5). The last whole local gate measured took 536 s, on an inventory
+  of 1455 (run `20261019T133233Z-55539`, at `bbd27c3`). It has not been measured on the inventory
+  above: the next local gate's duration replaces this figure.
+- **The group estate's gate (GRG-1):** the gate with `TOPOLOGY=group` and `tests/.env.group`
+  loaded, as the two parts `run-gate.sh --part integration` and `--part e2e`. It has its own
+  inventory and times: the 900 s ceiling above is the whole plain gate's, and the group estate's
+  integration stage runs one package at a time. On GitHub: `PASS=2688 FAIL=0 SKIP=13` on each of
+  the three images (*Gate verify* run 44011678235, at `0edaf64`). Locally (at `1919cbf`, 8.4.13, a
+  Mac, one part at a time): the integration part `PASS=2685 FAIL=0 SKIP=10` in 612 s (run
+  `20261116T225417Z-30688`), and the e2e part `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in
+  367 s (run `20261116T230455Z-49179`). The plain estate's e2e part took 321 s at the same SHA
+  (run `20261116T231136Z-55139`).
+- **Release verify on GitHub:** at `0edaf64` (2026-11-17), *Gate verify* run 44011678235 took
+  18 minutes for 20 jobs, and *Matrix verify* run 44011681638 took 17 minutes for 37 jobs, with
+  35 of 35 rows OK.

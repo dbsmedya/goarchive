@@ -138,12 +138,16 @@ func TestGateFailingRoundChange(t *testing.T) {
 		}
 	})
 
+	// The second round's hold line is inside the first's minute and is not written (FLD-4): the
+	// record, read after it and before the healthy round, shows it judged at the new tolerance, and
+	// shows that the record changes with each probe while no line is written.
 	t.Run("tolerance", func(t *testing.T) {
 		var h *gateHarness
+		var second ServerVerdict
 		r := &fakeReader{responses: []readerResult{
 			{snapshot: stoppedSnapshot(), before: func() { setGate(t, h.store, tuning.SecondsBehindSourceWithin, "5") }},
 			okRes(lagSnapshot(8)),
-			okRes(lagSnapshot(0)),
+			{snapshot: lagSnapshot(0), before: func() { second = h.gate.Record().Servers[0] }},
 		}}
 		h = newStoreHarness(t, 0, 10, 5, r)
 		slept := recordSleeps(h)
@@ -154,8 +158,11 @@ func TestGateFailingRoundChange(t *testing.T) {
 		if !slices.Equal(*slept, []time.Duration{5 * time.Second}) {
 			t.Errorf("waits = %v, want one interval, after the second round: the first round's wait is skipped", *slept)
 		}
-		if warns := msgsAt(h.lines(), "warn"); countWith(warns, "lag=8s tolerance=5s") != 1 {
-			t.Errorf("warn lines = %#v, want the second round judged at the new tolerance 5", warns)
+		if warns := msgsAt(h.lines(), "warn"); countWith(warns, "replication hold:") != 1 || countWith(warns, "sql=No") != 1 {
+			t.Errorf("warn lines = %#v, want the first round's hold line only", warns)
+		}
+		if second.Cause != "unhealthy" || deref(second.Lag) != int64(8) || second.Tolerance != 5 || !strings.Contains(second.Detail, "lag=8s tolerance=5s") {
+			t.Errorf("record after the second round = %+v, want unhealthy, lag 8, judged at the new tolerance 5", second)
 		}
 	})
 }
@@ -778,8 +785,10 @@ func TestGateDiscardedPassLogsNoRecovery(t *testing.T) {
 	if countWith(infos, "held 10s") != 1 {
 		t.Errorf("info lines = %#v, want the recovery to say held 10s: the hold began in round 1 and was never over", infos)
 	}
-	if warns := msgsAt(h.lines(), "warn"); countWith(warns, "lag=40s tolerance=10s") != 1 || countWith(warns, "(held 5s)") != 1 {
-		t.Errorf("warn lines = %#v, want the repeat round's hold to continue the first (held 5s) rather than start another", warns)
+	// The repeat round's failure, 5s into the hold, continues it inside its minute (FLD-4): a hold
+	// started again would write a fresh first line.
+	if warns := msgsAt(h.lines(), "warn"); countWith(warns, "replication hold:") != 1 {
+		t.Errorf("warn lines = %#v, want exactly one hold line: the repeat round continues the first hold rather than start another", warns)
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,8 +15,38 @@ import (
 	"github.com/dbsmedya/goarchive/v3/internal/preflight"
 )
 
-// TestRunLogsTheGroupReportOnce: a run's log carries spec §4.7's block as one entry, for a member
-// source, and carries nothing for a plain pair (GR C2). validate and dry-run print it instead.
+// groupReports picks each Group Replication report out of an observed log: the entry that is exactly
+// "Group Replication:", and the entries after it that begin with two spaces.
+func groupReports(all []observer.LoggedEntry) [][]observer.LoggedEntry {
+	var reports [][]observer.LoggedEntry
+	in := false
+	for _, le := range all {
+		switch {
+		case le.Message == "Group Replication:":
+			reports, in = append(reports, []observer.LoggedEntry{le}), true
+		case in && strings.HasPrefix(le.Message, "  "):
+			reports[len(reports)-1] = append(reports[len(reports)-1], le)
+		default:
+			in = false
+		}
+	}
+	return reports
+}
+
+// reportLine is the message of the report's entry that begins with prefix, empty when it has none.
+func reportLine(report []observer.LoggedEntry, prefix string) string {
+	for _, le := range report {
+		if strings.HasPrefix(le.Message, prefix) {
+			return le.Message
+		}
+	}
+	return ""
+}
+
+// TestRunLogsTheGroupReportOnce: a run's log carries spec §4.7's block for a member source as one
+// entry per line (FLD-3), each at info level with the logger's job field, in the block's order and
+// with each line's leading spaces; for a plain pair it carries nothing (GR C2). validate and
+// dry-run print the block instead.
 func TestRunLogsTheGroupReportOnce(t *testing.T) {
 	proc := config.ProcessingConfig{BatchSize: 1000, BatchDeleteSize: 500}
 	member := &preflight.Result{Group: preflight.Group{
@@ -26,21 +57,28 @@ func TestRunLogsTheGroupReportOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		res  *preflight.Result
-		want int
-	}{{"a member source", member, 1}, {"a plain pair", &preflight.Result{}, 0}} {
+		want []string
+	}{{"a member source", member, strings.Split(member.GroupReport(proc), "\n")}, {"a plain pair", &preflight.Result{}, nil}} {
 		t.Run(tc.name, func(t *testing.T) {
 			core, logs := observer.New(zapcore.DebugLevel)
-			logGroupReport(&logger.Logger{SugaredLogger: zap.New(core).Sugar()}, tc.res, proc)
-			if got := logs.Len(); got != tc.want {
-				t.Fatalf("log entries = %d, want %d: %v", got, tc.want, logs.All())
+			logGroupReport(&logger.Logger{SugaredLogger: zap.New(core).Sugar().With("job", "archive_docs")}, tc.res, proc)
+			var got []string
+			for _, e := range logs.All() {
+				got = append(got, e.Message)
+				if e.Level != zapcore.InfoLevel || e.ContextMap()["job"] != "archive_docs" {
+					t.Errorf("entry %q: level %s, fields %v, want info with job archive_docs", e.Message, e.Level, e.ContextMap())
+				}
 			}
-			if tc.want == 0 {
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("log entries = %q, want %q", got, tc.want)
+			}
+			if tc.want == nil {
 				return
 			}
-			e := logs.All()[0]
-			if e.Level != zapcore.InfoLevel || !strings.HasPrefix(e.Message, "Group Replication:\n  source:      member of group ") ||
-				!strings.Contains(e.Message, "batch_size 1000, batch_delete_size 500") {
-				t.Errorf("entry = %s %q, want the block at info level", e.Level, e.Message)
+			if reports := groupReports(logs.All()); len(reports) != 1 || len(reports[0]) != 4 ||
+				!strings.HasPrefix(reportLine(reports[0], "  source:"), "  source:      member of group ") ||
+				reportLine(reports[0], "  sizes:") != "  sizes:       batch_size 1000, batch_delete_size 500 (each transaction must fit the limit of its side)" {
+				t.Errorf("reports = %v, want one of four entries: the header, source, destination and sizes", reports)
 			}
 		})
 	}

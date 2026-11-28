@@ -1,12 +1,49 @@
 name: CI
 
+# A change reaches dev/goarchive-3.1 through a pull request, whose run already checked the merged
+# tree, so the push that the merge makes does not run CI again there. main keeps both.
 on:
   push:
-    branches: [main, dev/goarchive-3.1]
+    branches: [main]
   pull_request:
     branches: [main, dev/goarchive-3.1]
 
 jobs:
+  # Whether the Windows job has anything to test in this change. A run for main always has: a
+  # release ships from there. Elsewhere it has when the change touches anything under cmd/ or
+  # internal/, the module files or this workflow, both sides of a rename included. A decision that
+  # cannot be made (no base, a base that cannot be read, a comparison that fails, this job failing)
+  # runs the job.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.paths.outputs.windows }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether the Windows job runs
+        id: paths
+        env:
+          TARGET: ${{ github.base_ref || github.ref_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # windows=false only after a comparison that succeeded and found no change in the
+          # paths below. Every other outcome runs the Windows job.
+          windows=true
+          if [ "$TARGET" != "main" ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            status=0
+            git diff --quiet --no-renames "$BASE" HEAD -- cmd internal go.mod go.sum .github/workflows/ci.yml || status=$?
+            if [ "$status" -eq 0 ]; then
+              windows=false
+            fi
+          fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+
   check:
     name: Check
     runs-on: ubuntu-latest
@@ -46,6 +83,8 @@ jobs:
 
   logger-windows:
     name: Logger on Windows
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.windows != 'false' }}
     runs-on: windows-latest
 
     steps:
