@@ -342,6 +342,9 @@ deleted: a mismatch rolls the batch back and stops the run. Purge copies nothing
   ([Output and exit codes](README_OPERATIONS.md#output-and-exit-codes)).
 - `stdout` or `stderr` makes the log that stream, in `format`. Text has no colour codes; JSON is
   one object per line, the container setup.
+- An empty `level`, `format` or `output` (`format: ""`) is the same as leaving the key out: in the
+  global block it gives the default above, in a job's block the global block's value
+  ([Per-job overrides](#per-job-overrides-and-precedence)).
 - `file_only: true` is refused when `output` is empty, `stdout` or `stderr`.
 - **A log file GoArchive creates is readable by its owner only** (`0600`), since the log names
   tables, keys and servers. An existing file is appended to and keeps its owner and mode: when a
