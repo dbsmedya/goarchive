@@ -297,3 +297,41 @@ exit 1
 		t.Errorf("exit %d, want 1 with the directory and the console:\n%s", code, out)
 	}
 }
+
+// TestGateStartPublishedThenFailed (RVG-3-N1, Codex MR review 3 N1): a gate that publishes run.tsv and exits at once
+// is a run that started and failed, not one that did not start: once the launcher has exited, gate-start.sh reads the
+// evidence directory once more before it reports a failed start, and names the run. The stand-in grep holds the loop's
+// first read until the gate has published and exited, so the loop sees no directory and then no launcher: the
+// window between the readiness read and the launcher's check, made certain.
+func TestGateStartPublishedThenFailed(t *testing.T) {
+	root := waitFixture(t)
+	writeFixture(t, filepath.Join(root, "fakebin/make"), `#!/bin/bash
+d="$PWD/tests/results/gate/20261017T140000Z-$$"
+mkdir -p "$d"
+echo "Gate evidence directory: $d"
+printf 'run_id\n20261017T140000Z-%s\n' $$ > "$d/run.tsv"
+echo "failing at once"
+: > "$PWD/published"
+exit 1
+`)
+	writeFixture(t, filepath.Join(root, "fakebin/grep"), `#!/bin/bash
+if [[ ! -e "$PWD/grep-held" ]]; then
+    : > "$PWD/grep-held"
+    for _ in $(seq 1 100); do [[ -e "$PWD/published" ]] && break; /bin/sleep 0.05; done
+    /bin/sleep 0.5
+    exit 1
+fi
+exec /usr/bin/grep "$@"
+`)
+	writeFixture(t, filepath.Join(root, "tests/.env"), "X=1\n")
+	env := []string{"PATH=" + filepath.Join(root, "fakebin") + ":/usr/bin:/bin:/usr/sbin:/sbin"}
+	out, code := runScript(t, root, env, "gate-start.sh")
+	if _, err := os.Stat(filepath.Join(root, "grep-held")); err != nil {
+		t.Fatalf("the stand-in grep was not used, so the window was not made: %v", err)
+	}
+	dir := filepath.Join(root, "tests/results/gate/20261017T140000Z-")
+	if code != 0 || !strings.Contains(out, "Gate evidence directory: "+dir) || !strings.Contains(out, "Gate console: ") ||
+		strings.Contains(out, "did not start") {
+		t.Errorf("exit %d, want 0 naming the published run and its console:\n%s", code, out)
+	}
+}
