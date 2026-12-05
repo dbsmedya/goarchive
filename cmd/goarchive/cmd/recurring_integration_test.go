@@ -129,6 +129,13 @@ func TestMySQLRecurringRoot(t *testing.T) {
 		if !strings.Contains(err.Error(), "the root '"+quoted+"' is already completed") {
 			t.Errorf("the message does not name %s: %v", quoted, err)
 		}
+		// One engine prefix (GR-C3-1): the batch's own, not its cause's as well.
+		if !strings.HasPrefix(err.Error(), "engine: batch 1: ") {
+			t.Errorf("the message does not begin with the batch: %v", err)
+		}
+		if n := strings.Count(err.Error(), "engine: "); n != 1 {
+			t.Errorf("the message holds \"engine: \" %d times, want once: %v", n, err)
+		}
 	})
 	// A 1062 on another unique key of the log is no recurrence, even with the run contract kept: an
 	// empty log, two fresh roots (final review R1).
