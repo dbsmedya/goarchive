@@ -21,6 +21,9 @@ type noRow struct{}
 // fakeSession is a driver connection whose session answers maxErrorCountProbe with values,
 // in order (queryErr instead once they run out), and maxErrorCountSet with setErr. It answers
 // sessionCharsetProbe with charset, the pinned session when nil (charsetErr instead when set).
+// When mode is set, it answers SELECT @@SESSION.sql_mode with it, as a session passing the
+// connector's checks is read for its PAD bit (PAD-1); otherwise that read takes the next value,
+// as the pool's own AUTO_INCREMENT zero assertion does.
 // It records every statement it runs. It plays a server without the Group Replication plugin to the fence's reads.
 type fakeSession struct {
 	values     []driver.Value
@@ -28,6 +31,7 @@ type fakeSession struct {
 	setErr     error
 	charset    []driver.Value
 	charsetErr error
+	mode       driver.Value
 	ran        []string
 	closed     bool
 }
@@ -47,6 +51,9 @@ func (f *fakeSession) QueryContext(_ context.Context, q string, _ []driver.Named
 		return rowsOf([]string{"VARIABLE_VALUE", "PLUGIN_STATUS"}, nil), nil
 	case strings.Contains(q, "performance_schema.session_variables"), strings.Contains(q, "performance_schema.global_variables"):
 		return rowsOf([]string{"VARIABLE_VALUE"}, [][]driver.Value{{[]byte("EVENTUAL")}}), nil
+	}
+	if f.mode != nil && q == "SELECT @@SESSION.sql_mode" {
+		return &oneValue{v: f.mode}, nil
 	}
 	if q == sessionCharsetProbe {
 		if f.charsetErr != nil {
@@ -204,10 +211,11 @@ func (f *fakeConnector) Driver() driver.Driver { return mysql.MySQLDriver{} }
 // connection, so a replacement opened after the global fell to 0 is set too; a connection
 // that fails it is closed and never returned.
 func TestWarningsConnectorChecksEveryConnection(t *testing.T) {
-	first := &fakeSession{values: []driver.Value{uint64(1024)}}
-	second := &fakeSession{values: []driver.Value{uint64(0), uint64(1024)}}
+	mode := []byte("STRICT_TRANS_TABLES")
+	first := &fakeSession{values: []driver.Value{uint64(1024)}, mode: mode}
+	second := &fakeSession{values: []driver.Value{uint64(0), uint64(1024)}, mode: mode}
 	third := &fakeSession{values: []driver.Value{uint64(0)}, setErr: denied}
-	c := warningsConnector{Connector: &fakeConnector{sessions: []*fakeSession{first, second, third}}, addr: "db:3306"}
+	c := dataConnector(&fakeConnector{sessions: []*fakeSession{first, second, third}}, "db:3306")
 	ctx := context.Background()
 
 	for i, s := range []*fakeSession{first, second} {
@@ -238,7 +246,7 @@ func TestWarningsConnectorChecksEveryConnection(t *testing.T) {
 // caller is the batch's BeginTx, Conn or statement, which then fails by name.
 func TestOpenDBSurfacesTheRefusal(t *testing.T) {
 	refused := &fakeSession{values: []driver.Value{uint64(0)}, setErr: denied}
-	db := sql.OpenDB(warningsConnector{Connector: &fakeConnector{sessions: []*fakeSession{refused}}, addr: "db:3306"})
+	db := sql.OpenDB(dataConnector(&fakeConnector{sessions: []*fakeSession{refused}}, "db:3306"))
 	t.Cleanup(func() { _ = db.Close() })
 
 	conn, err := db.Conn(context.Background())

@@ -53,8 +53,8 @@ func TestHeldStatementTimeout(t *testing.T) {
 		"a preflight statement": fmt.Errorf("read the source's Group Replication state: %w", me),
 		// the library's own error type, as a held fact read returns it: its Unwrap keeps the number in the chain
 		"a library fact read":  fmt.Errorf("read the source's Group Replication state: %w", &dbsrepl.OpError{Op: "group_replication", Err: me}),
-		"a recovery statement": fmt.Errorf("engine: recovery: engine: delete from order_items: %w", me),
-		"a batch statement":    fmt.Errorf("engine: batch 3: engine: insert into order_items: %w", me),
+		"a recovery statement": fmt.Errorf("engine: recovery: delete from order_items: %w", me),
+		"a batch statement":    fmt.Errorf("engine: batch 3: insert into order_items: %w", me),
 		"the error itself":     me,
 	} {
 		if got := heldStatementTimeout(err); got != heldStop {
@@ -67,8 +67,8 @@ func TestHeldStatementTimeout(t *testing.T) {
 	for name, err := range map[string]error{
 		"a preflight statement":    fmt.Errorf("read the source's Group Replication state: %w", m97),
 		"a library fact read":      fmt.Errorf("read the source's Group Replication state: %w", &dbsrepl.OpError{Op: "group_replication", Err: m97}),
-		"a recovery statement":     fmt.Errorf("engine: recovery: engine: delete from order_items: %w", m97),
-		"a batch statement":        fmt.Errorf("engine: batch 3: engine: insert into order_items: %w", m97),
+		"a recovery statement":     fmt.Errorf("engine: recovery: delete from order_items: %w", m97),
+		"a batch statement":        fmt.Errorf("engine: batch 3: insert into order_items: %w", m97),
 		"a transaction that began": fmt.Errorf("engine: batch 3: begin the copy transaction: %w", m97),
 		"a read before any table":  fmt.Errorf("engine: batch 1: start transaction: %w", m97),
 		"the error itself":         m97,
@@ -105,6 +105,45 @@ func TestHeldStatementTimeout(t *testing.T) {
 	}
 }
 
+// oneStage stands for the engine's wrapper of a batch's or recovery's cause (GR-C3-1): it prints the stage before the
+// cause's text less the cause's own leading "engine: ", and unwraps to the cause itself, not through %w.
+type oneStage struct {
+	stage string
+	err   error
+}
+
+func (e *oneStage) Error() string {
+	return "engine: " + e.stage + ": " + strings.TrimPrefix(e.err.Error(), "engine: ")
+}
+func (e *oneStage) Unwrap() error { return e.err }
+
+// TestHeldStatementTimeoutUnderOneEnginePrefix (GR-C3-1): a typed 3781 and a typed 3797 under an engine cause that the
+// stage wrapper prints with one prefix still give their named stops, and a text that only names the number does not.
+func TestHeldStatementTimeoutUnderOneEnginePrefix(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{{err3781(), heldStop}, {err3797(), heldBeforeStop}} {
+		for _, stage := range []string{"batch 3", "recovery"} {
+			err := &oneStage{stage, fmt.Errorf("engine: insert into order_items: %w", tc.err)}
+			if strings.Count(err.Error(), "engine: ") != 1 {
+				t.Fatalf("the wrapper's text %q has more than one prefix", err)
+			}
+			if got := heldStatementTimeout(err); got != tc.want {
+				t.Errorf("%s, %v: heldStatementTimeout = %q, want %q", stage, tc.err, got, tc.want)
+			}
+		}
+	}
+	for _, text := range []string{
+		"engine: batch 3: insert into order_items: Error 3781 (HY000): Timeout exceeded for held statement",
+		"engine: recovery: insert into order_items: Error 3797 (HY000): Error while waiting for group transactions commit",
+	} {
+		if got := heldStatementTimeout(errors.New(text)); got != "" {
+			t.Errorf("a text that only names the number, %q: heldStatementTimeout = %q, want none", text, got)
+		}
+	}
+}
+
 // TestFailureTextIsTheNamedStopOnlyFor3781: where a failure is printed, the error reads as it did, except for
 // 3781, which reads as the named stop.
 func TestFailureTextIsTheNamedStopOnlyFor3781(t *testing.T) {
@@ -120,7 +159,7 @@ func TestFailureTextIsTheNamedStopOnlyFor3781(t *testing.T) {
 // TestTheClosingLogEntryShowsTheNamedStop: a run that ends with 3781 closes its log with an error that is the
 // named stop, and keeps the statement's own error in a field; any other error is logged as it was.
 func TestTheClosingLogEntryShowsTheNamedStop(t *testing.T) {
-	cause := fmt.Errorf("engine: batch 2: engine: insert into order_items: %w", err3781())
+	cause := fmt.Errorf("engine: batch 2: insert into order_items: %w", err3781())
 	entry := lastLogEntry(t, nil, cause)
 	if entry["error"] != heldStop {
 		t.Errorf("the log's error = %v, want the named stop", entry["error"])

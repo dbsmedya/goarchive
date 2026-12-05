@@ -35,8 +35,9 @@ func enabledStages(cfg Config) []string {
 // TestStagesByJobType pins each job type's checks and their order (spec §8.1). A purge job
 // has no destination-table checks but keeps the job schema permission check (R5).
 func TestStagesByJobType(t *testing.T) {
-	structure := []string{"ReadOnly", "GroupFacts", "MultiPrimary", "TablesExist", "Keys", "PrimaryKeyColumns", "StorageEngine", "RelationKeys", "ForeignKeyIndexes", "JobSchemaPermissions"}
-	destination := []string{"DestinationTablesExist", "DestinationStorageEngine", "ColumnCharsets", "JSONVerification", "DestinationKeys", "DestinationSchemaCompatibility",
+	// PadCharMode and PadCharKeys run for every job type, under SkipPolicy too (PAD-1).
+	structure := []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "TablesExist", "Keys", "PrimaryKeyColumns", "StorageEngine", "RelationKeys", "ForeignKeyIndexes", "JobSchemaPermissions"}
+	destination := []string{"DestinationTablesExist", "DestinationStorageEngine", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeys", "DestinationSchemaCompatibility",
 		"DestinationWritePermissions", "DestinationInsertTriggerVisibility", "DestinationInsertTriggers"}
 	join := func(parts ...[]string) []string { return slices.Concat(parts...) }
 	for _, tc := range []struct {
@@ -46,7 +47,7 @@ func TestStagesByJobType(t *testing.T) {
 	}{
 		{jobspec.Archive, false, join(structure, destination, []string{"ForeignKeyMetadataVisibility", "ForeignKeyCoverage",
 			"InternalForeignKeys", "SelfForeignKeys", "SourceSelectPermissions", "SourceDeletePermissions", "DeleteTriggerVisibility", "DeleteTriggers", "CascadeRules", "StatementCaps", "MaxAllowedPacket"})},
-		{jobspec.Purge, false, join(structure, []string{"ColumnCharsets", "ForeignKeyMetadataVisibility", "ForeignKeyCoverage",
+		{jobspec.Purge, false, join(structure, []string{"ColumnCharsets", "PadCharKeys", "ForeignKeyMetadataVisibility", "ForeignKeyCoverage",
 			"InternalForeignKeys", "SelfForeignKeys", "SourceSelectPermissions", "SourceDeletePermissions", "DeleteTriggerVisibility", "DeleteTriggers", "CascadeRules", "StatementCaps",
 			"MaxAllowedPacket"})},
 		// Copy-only alone is warned of a read-only primary, right after the facts (GR C8).
@@ -56,9 +57,9 @@ func TestStagesByJobType(t *testing.T) {
 		// the destination statement caps are computed from them (spec §8.3). The group facts are read
 		// too: the identity and the report depend on them (GR C2). The multi-primary check is judged too: the
 		// bypass is its own flag (GR C7).
-		{jobspec.Archive, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "Keys", "ColumnCharsets", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
-		{jobspec.CopyOnly, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "ReadOnlyPrimaryWarning", "Keys", "ColumnCharsets", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
-		{jobspec.Purge, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "Keys", "ColumnCharsets", "StatementCaps"}},
+		{jobspec.Archive, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
+		{jobspec.CopyOnly, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "ReadOnlyPrimaryWarning", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
+		{jobspec.Purge, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "StatementCaps"}},
 	} {
 		got := enabledStages(Config{Spec: &jobspec.Spec{Type: tc.typ}, SkipPolicy: tc.skip})
 		if !slices.Equal(got, tc.want) {
@@ -90,18 +91,30 @@ func TestHealthyJobPasses(t *testing.T) {
 // purge job passes with no tables on the destination and reads none of its table facts.
 // It reads the job schema privileges and two server variables, which bound the tracking
 // log's statements there (M7c F3), and, for every job type, the destination's plugin state
-// (GR C2: the report names it).
+// (GR C2: the report names it) and its session's sql_mode, once (PAD-1: the pair is judged
+// for every job type).
 func TestPurgeNeedsNoDestinationTables(t *testing.T) {
-	w := healthy(t, jobspec.Purge)
-	w.dst.specs = nil
-	w.mustPass()
-	for _, c := range w.dst.calls {
-		if c != "Privileges" && c != "RangeOptimizerMaxMemSize" && c != "MaxAllowedPacket" && c != "GroupReplication" && c != "ReplicationConfig" {
-			t.Errorf("purge read destination fact %s; only the job schema privileges and server variables are needed", c)
+	// With PAD_CHAR_TO_FULL_LENGTH on both sessions PadCharKeys walks the job's keys, and a purge's
+	// walk is the source's alone (PAD-1); the healthy tree has no CHAR key, so both cases pass.
+	for _, mode := range []string{sqlModeOff, sqlModeOn} {
+		w := healthy(t, jobspec.Purge)
+		w.src.sqlMode, w.dst.sqlMode = mode, mode
+		w.dst.specs = nil
+		w.mustPass()
+		for _, c := range w.dst.calls {
+			if c != "Privileges" && c != "RangeOptimizerMaxMemSize" && c != "MaxAllowedPacket" && c != "GroupReplication" && c != "ReplicationConfig" &&
+				c != "SessionSQLMode" {
+				t.Errorf("sql_mode %q: purge read destination fact %s; only the job schema privileges and server variables are needed", mode, c)
+			}
 		}
-	}
-	if !slices.Contains(w.dst.calls, "Privileges") {
-		t.Error("purge did not check the job schema privileges")
+		for _, side := range []*fakeServer{w.src, w.dst} {
+			if n := countCalls(side.calls, "SessionSQLMode"); n != 1 {
+				t.Errorf("sql_mode %q: %s: the session's sql_mode was read %d times, want once", mode, side.schema, n)
+			}
+		}
+		if !slices.Contains(w.dst.calls, "Privileges") {
+			t.Errorf("sql_mode %q: purge did not check the job schema privileges", mode)
+		}
 	}
 }
 

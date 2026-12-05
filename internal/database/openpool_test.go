@@ -68,7 +68,7 @@ func TestOpenPoolClassifiesFailures(t *testing.T) {
 			}
 			var c driver.Connector = fc
 			if tc.checked {
-				c = warningsConnector{Connector: fc, addr: "db:3306"}
+				c = dataConnector(fc, "db:3306")
 			}
 			db, err := openOn(context.Background(), c, &config.DatabaseConfig{})
 			if tc.check == nil {

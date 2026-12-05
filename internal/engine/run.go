@@ -181,7 +181,7 @@ func (r *run) pauseGate() *sentinelGate {
 func (r *run) execute(ctx context.Context) error {
 	r.progress.setPhase(PhaseRecovering)
 	if err := r.recover(ctx); err != nil {
-		return fmt.Errorf("engine: recovery: %w", err)
+		return &stageError{stage: "recovery", err: err}
 	}
 	r.progress.setPhase(PhaseRunning)
 	if r.report.Stopped {
@@ -255,7 +255,7 @@ func (r *run) loop(ctx context.Context) error {
 				r.report.Stopped = true
 				return nil
 			}
-			return fmt.Errorf("engine: batch %d: %w", r.report.Batches+1, err)
+			return &stageError{stage: fmt.Sprintf("batch %d", r.report.Batches+1), err: err}
 		}
 		r.report.Batches++
 		r.progress.addBatch()

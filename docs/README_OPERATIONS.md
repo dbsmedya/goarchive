@@ -448,7 +448,10 @@ the value. Raise `max_allowed_packet` on the destination above that size, then r
 whose values together exceed the packet can be refused whole even though each value fits; then the
 error asks for a larger `max_allowed_packet` or a lower `batch_size`.
 
-Source and destination SQL modes need not match. To accept legacy temporal values, a DBA can set
+Source and destination SQL modes need not match, with one exception: `PAD_CHAR_TO_FULL_LENGTH` must be on for
+both data connections or off for both ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)),
+and with it on for both, a job may not address rows by a `CHAR` column
+([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check)). To accept legacy temporal values, a DBA can set
 the destination's global `sql_mode` (or an `init_connect` policy) for new sessions, then restart
 the job; this affects other applications on that server. GoArchive appends
 `NO_AUTO_VALUE_ON_ZERO` to the inherited mode and never changes a global.
@@ -468,12 +471,14 @@ delete chunk takes a pool session like any other.
 
 Every new source and destination connection, at startup or opened later by its pool, is proved before the pool hands it
 out: the driver's three statements (`max_allowed_packet`, `SET NAMES` and the one `SET` of the session pins), the
-reads of [`max_error_count`](#max_error_count-during-a-run) and of the session's character set, and the library's reads of
+reads of [`max_error_count`](#max_error_count-during-a-run), of the session's character set and of its `sql_mode`
+([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)), and the library's reads of
 the Group Replication plugin's state and the session's `group_replication_consistency`
-([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)). Measured on MySQL 8.4.13, a new connection
-to a server without the plugin sends **nine** statements, four of them the last reads, which cost a small read each and
-touch no table of the job; to a server whose plugin is `ACTIVE`, eight, and twelve when the session was `EVENTUAL` and is
-set to `BEFORE_ON_PRIMARY_FAILOVER`. Replica connections are pinned and not checked. Pools retire a connection after 10
+([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)). A new connection to a server without the
+plugin sends **ten** statements (measured on Percona Server 8.4.11), four of them the last reads, which cost a small
+read each and touch no table of the job; to a server whose plugin is `ACTIVE`, nine, and thirteen when the session was
+`EVENTUAL` and is set to `BEFORE_ON_PRIMARY_FAILOVER` (measured on MySQL 8.4.13 before the `sql_mode` read was added,
+plus that read). Replica connections are pinned and not checked. Pools retire a connection after 10
 minutes, so a long run opens a replacement now and then and each pays the same.
 
 ---
@@ -655,6 +660,35 @@ other job sharing the tables runs.
 
 A root gone from both the source and the destination exists on neither server; recovery warns,
 naming it, and finishes the page.
+
+### Changing `PAD_CHAR_TO_FULL_LENGTH` with unfinished work
+
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check) and
+[`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check) refuse a job before it takes its locks, attaches to
+its log or replays it, so a refused job changes nothing in the database (its control socket may already be open,
+and its log lines written). Neither can tell whether the job has unfinished work: preflight does not read the log.
+
+The log does not record the setting it was written under. Its key columns have the root key's own types
+([`archiver_job_log_<id>`](README_JOBS_SCHEMA.md#archiver_job_log_id)), so a logged `CHAR` key reads back as the
+current session returns it: padded to the column's width with the mode on, without the padding with it off. Measured
+on jobs that a GoArchive without these checks left unfinished with the mode on both servers, started again with it off
+on both:
+
+| Unfinished work | What the next run did |
+|---|---|
+| Archive and purge, a `CHAR(8)` key and a `CHAR(8)` relation column, under a NO PAD and a PAD SPACE collation | Recovery finished both logged roots and the run found no new one; both servers as a clean run leaves them |
+| Archive whose copy had committed, a `CHAR(8)` parent key and a `CHAR(12)` child `foreign_key` with an `ON DELETE CASCADE` | The copy had missed the children. Recovery found them, saw that the destination did not hold them, and stopped before any delete, naming them; nothing was lost |
+| Purge whose `where` selects other rows without the mode | Recovery finished its one logged root; the run then selected a root the `where` had not matched before, and deleted its tree |
+
+These are three cases, not a rule for every job: a destructive job resumes straight into whatever its `where` then
+selects. Before changing the setting of a server that a job with unfinished work uses:
+
+1. Reconcile the job's logged roots and their children on both servers.
+2. Where children could have been missed (an archive of `CHAR` keys with the mode on both servers, before this check
+   existed), compare the archive with an independent copy of the source from before the run: the log records roots,
+   not how many children each had.
+3. Before resuming a destructive job under the other setting, review every root its `where` then selects.
+   [`dry-run`](#commands) prints the count and the first batch only, and does not replay the log.
 
 ### Graceful shutdown
 

@@ -23,9 +23,10 @@ import (
 // re-discovered rows the destination lacks is refused before its first delete (spec
 // 2026-10-13-gh7-recovery-destination-check-design.md rev 3).
 
-// Test statements that name a CHAR key by its literal trim it: under PAD_CHAR_TO_FULL_LENGTH
-// (an environment matrix row) a NO PAD collation compares the stored value padded to its full
-// length, so id = 'o0' matches nothing (probe, 8.4.11).
+// Test statements that name a CHAR key by its literal trim it, which is right in either mode: under
+// PAD_CHAR_TO_FULL_LENGTH a NO PAD collation compares the stored value padded to its full length,
+// so id = 'o0' would match nothing (probe, 8.4.11). With the mode on both servers these CHAR-key
+// jobs are refused (PAD_CHAR_KEY_CHECK, PAD-1), so the matrix row no longer runs them.
 
 // lateNote is a row written under o0's first line after o0 was copied.
 const lateNote = "INSERT INTO line_notes VALUES (100, 'o0', 1, 'late')"

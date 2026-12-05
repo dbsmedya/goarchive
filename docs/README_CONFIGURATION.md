@@ -119,6 +119,12 @@ server's global. None is configurable.
 | `max_error_count` | raised from 0 to 1024 (source and destination) | GoArchive reads every statement's warnings ([`MAX_ERROR_COUNT_CHECK`](README_VALIDATION.md#max_error_count_check)) |
 | `group_replication_consistency` | set to `BEFORE_ON_PRIMARY_FAILOVER` when the session is `EVENTUAL` and the Group Replication plugin is `ACTIVE` (source and destination); a stronger value is kept, and a server without the plugin is left alone | A session behind this fence is held on a newly elected primary until it has applied its backlog, so no read or write is served from before it ([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)) |
 
+The `sql_mode` pin adds `NO_AUTO_VALUE_ON_ZERO` and nothing else, so a job's `where` means what it means in the
+operator's own session. `PAD_CHAR_TO_FULL_LENGTH` in particular is kept as the server sets it; the two data
+connections must agree on it, and with it on, a job may not address rows by a `CHAR` column
+([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check),
+[`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check)).
+
 ---
 
 ## `replication:`

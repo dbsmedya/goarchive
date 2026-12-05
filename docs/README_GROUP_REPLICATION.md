@@ -480,7 +480,7 @@ limit (no plugin, or not `ACTIVE`) leaves the error as MySQL sent it.
 the same error. So the message says what the run saw and no more:
 
 ```text
-engine: batch 7: engine: delete from order_items: the commit failed with MySQL error 3100 (replication
+engine: batch 7: delete from order_items: the commit failed with MySQL error 3100 (replication
 hook 'before_commit') on the source, which was an ONLINE member of Group Replication group 8a94f357-…
 when the run started. Group Replication refuses a transaction larger than
 group_replication_transaction_size_limit, which was 150000000 bytes on this server when the run started.
@@ -502,7 +502,7 @@ transaction of a few large rows meets 3100; one of many small rows meets 3231 fi
 cause and the remedy, which is unconditional, a limit of 0 included:
 
 ```text
-engine: batch 7: engine: delete from order_items: the statement failed with MySQL error 3231 on the source,
+engine: batch 7: delete from order_items: the statement failed with MySQL error 3231 on the source,
 which was an ONLINE member of Group Replication group 8a94f357-… when the run started. MySQL refused it
 because the transaction's write set exceeded a limit. Group Replication bounds a transaction's write set by
 group_replication_transaction_size_limit, which was 65536 bytes on this server when the run started. The write

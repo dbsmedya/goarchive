@@ -205,6 +205,9 @@ func stages(cfg Config) []stage {
 		// whatever is skipped.
 		{"ReplicationType", policy && gated, checkReplicationType},
 		{"ReplicationBanner", gated, warnUnmonitoredGroup},
+		// Each data session's PAD_CHAR_TO_FULL_LENGTH bit, for every job type and under SkipPolicy too: the two
+		// servers would return CHAR values differently, and no flag allows it (PAD-1).
+		{"PadCharMode", true, checkPadCharMode},
 
 		// Structure first: the earliest actionable failure.
 		{"TablesExist", policy, checkTablesExist},
@@ -221,6 +224,9 @@ func stages(cfg Config) []stage {
 		// Every job type, under SkipPolicy too: the loss is silent and no verification sees it
 		// (CHS-1).
 		{"ColumnCharsets", true, checkColumnCharsets},
+		// With the PAD bit on both sides, a job addressing rows by a CHAR column, for every job type and under
+		// SkipPolicy too: rows are skipped or lost without an error (PAD-1).
+		{"PadCharKeys", true, checkPadCharKeys},
 		// Archive and copy-only, under SkipPolicy too: count and none cannot see a JSON value
 		// the destination's parser changes, so the operator is told which columns (JSN-1).
 		{"JSONVerification", profile != ProfileSourceOnly, checkJSONVerification},

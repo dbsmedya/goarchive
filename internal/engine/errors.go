@@ -29,13 +29,28 @@ func (e *KeySetError) Error() string {
 	if e.Destination {
 		return fmt.Sprintf("engine: %s on %s reached %d of %d requested keys, plus %d other rows; nothing was deleted. "+
 			"The destination returned key bytes the source did not: either a destination row was rewritten since its copy, "+
-			"or the two servers return keys differently (PAD_CHAR_TO_FULL_LENGTH in one server's global sql_mode only)",
+			"or a key did not round-trip through MySQL",
 			e.Statement, e.Table, e.Matched, e.Requested, e.Extra)
 	}
 	return fmt.Sprintf("engine: %s on %s reached %d of %d requested keys, plus %d other rows; nothing it did is kept. "+
 		"Either a row of the job changed while it ran, which breaks the cold-data contract "+
 		"(docs/README_LIMITATIONS.md), or a key did not round-trip through MySQL", e.Statement, e.Table, e.Matched, e.Requested, e.Extra)
 }
+
+// stageError is a batch's or recovery's error: "engine: <stage>: " before its cause's text, with the cause's own one
+// leading "engine: " left out, so the text has one engine prefix (GR-C3-1). Later occurrences and other packages'
+// prefixes stay, and a cause without a prefix reads as it is. It unwraps to the cause itself, so errors.Is and
+// errors.As see what %w would have shown them.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string {
+	return "engine: " + e.stage + ": " + strings.TrimPrefix(e.err.Error(), "engine: ")
+}
+
+func (e *stageError) Unwrap() error { return e.err }
 
 // VerificationError fails a batch whose copy does not verify (spec §7.4): the destination
 // transaction rolls back, so nothing of the batch is copied or logged.

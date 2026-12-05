@@ -48,7 +48,15 @@ sql_mode_allow_invalid_dates	dynamic	SET GLOBAL sql_mode = 'ALLOW_INVALID_DATES'
 sql_mode_ansi_quotes	dynamic	SET GLOBAL sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ANSI_QUOTES'	pass
 sql_mode_empty	dynamic	SET GLOBAL sql_mode = ''	pass
 sql_mode_no_backslash_escapes	dynamic	SET GLOBAL sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_BACKSLASH_ESCAPES'	pass
-sql_mode_pad_char	dynamic	SET GLOBAL sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,PAD_CHAR_TO_FULL_LENGTH'	pass
+# sql_mode_pad_char: PAD_CHAR_TO_FULL_LENGTH on both servers. A job addressing rows by a CHAR
+# column is refused (PAD-1); TestMySQLPadCharRowBothOn must pass here.
+sql_mode_pad_char	dynamic	SET GLOBAL sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,PAD_CHAR_TO_FULL_LENGTH'	refuse:PAD_CHAR_KEY_CHECK
+# sql_mode_pad_char_dst: PAD_CHAR_TO_FULL_LENGTH on the destination only. A job is refused as a
+# differing pair (PAD-1); TestMySQLPadCharRowDestinationOnly must pass here. A pair made of two
+# schemas of the destination server has the mode on both sides, so its CHAR-keyed job is refused
+# by the key check instead: TestMySQLAPlainPairGetsNoGroupBlock. Any other test that cites
+# PAD_CHAR_KEY_CHECK on this row is a defect.
+sql_mode_pad_char_dst	dynamic	dst: SET GLOBAL sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,PAD_CHAR_TO_FULL_LENGTH'	refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK
 sql_notes_0	dynamic	SET GLOBAL sql_notes = 0	pass
 sql_require_primary_key_on	dynamic	SET GLOBAL sql_require_primary_key = ON	pass
 time_zone_minus7	dynamic	SET GLOBAL time_zone = '-07:00'	pass

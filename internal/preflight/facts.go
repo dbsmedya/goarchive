@@ -37,6 +37,8 @@ type server interface {
 	RangeOptimizerMaxMemSize(ctx context.Context) (uint64, error)
 	// MaxAllowedPacket is the session's max_allowed_packet (read-only; the global's value).
 	MaxAllowedPacket(ctx context.Context) (uint64, error)
+	// SessionSQLMode is the session's sql_mode, after the pins: a session's own setting, not a catalog fact (PAD-1).
+	SessionSQLMode(ctx context.Context) (string, error)
 	// ReplicationConfig is the server's read_only, super_read_only and server_id. It is the
 	// first statement preflight sends to the source (spec §4.2, In which order).
 	ReplicationConfig(ctx context.Context) (dbsrepl.Config, error)
@@ -158,6 +160,14 @@ func (s *mysqlServer) MaxAllowedPacket(ctx context.Context) (uint64, error) {
 	return v, nil
 }
 
+func (s *mysqlServer) SessionSQLMode(ctx context.Context) (string, error) {
+	var v string
+	if err := s.db.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode").Scan(&v); err != nil {
+		return "", fmt.Errorf("read the session sql_mode: %w", err)
+	}
+	return v, nil
+}
+
 func (s *mysqlServer) ReplicationConfig(ctx context.Context) (dbsrepl.Config, error) {
 	return dbsrepl.NewInspector(s.db).ReplicationConfig(ctx)
 }
@@ -226,6 +236,8 @@ type facts struct {
 	caps    []Cap
 	srcMem  uint64 // the source's range_optimizer_max_mem_size, read by reportStatementCaps
 	dstMem  uint64 // the destination's range_optimizer_max_mem_size, read by reportStatementCaps
+	srcPad  bool   // the source session's PAD_CHAR_TO_FULL_LENGTH bit, read by checkPadCharMode
+	dstPad  bool   // the destination session's, read by checkPadCharMode
 }
 
 func newFacts(cfg Config, src, dst server) *facts {
