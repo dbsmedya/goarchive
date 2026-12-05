@@ -65,6 +65,7 @@ live on the destination server.
 | `tls` | `disable`, `preferred`, `skip-verify` or `required` | `preferred` |
 | `max_connections` | Max open connections, not negative; `0` means the default. A pool below 2 on the source or 3 on the destination is refused when the file loads, by every command that reads it (`validate` and `dry-run` included): a run needs that many at once | `10` |
 | `max_idle_connections` | Max idle connections, not negative; `0` means the default, and never more than `max_connections` | `5` |
+| `max_execution_time` | The SELECT budget of this endpoint's sessions, in milliseconds, from `0` to `4294967295`: MySQL ends a read-only SELECT that runs longer with error 3024, and the command fails ([A read that runs out of time](README_OPERATIONS.md#a-read-that-runs-out-of-time)). `0` means no limit, whatever the server's global. Read like the file's other whole numbers: `1.5` is 1, and a key with no value, or `null`, is `0`. It holds for every job in the file and is set on each connection as the connection opens: no flag and no [runtime setting](README_RUNTIME_CONTROL.md#runtime-control) changes it | `0` |
 
 Source and destination must be different databases
 ([`SRC_DEST_IDENTITY_CHECK`](README_VALIDATION.md#src_dest_identity_check)).
@@ -105,7 +106,7 @@ every other server ([Sequential by design](README_LIMITATIONS.md#sequential-by-d
 ## Session settings
 
 GoArchive sets these on every connection it opens, at session scope only; it never changes a
-server's global. None is configurable.
+server's global. Only `max_execution_time` is configurable, for each endpoint.
 
 | Setting | Value | Why |
 |---------|-------|-----|
@@ -115,6 +116,7 @@ server's global. None is configurable.
 | `sql_notes` | `1` | Notes are kept, so INSERT diagnostics see them |
 | `sql_select_limit` | `18446744073709551615` (no limit) | A server's global limit would cap every read without its own `LIMIT`: column lists and discovery would silently see only that many rows, and verification would hash only the columns read; a short copy read or row count fails loudly |
 | `wait_timeout` | `GREATEST(@@GLOBAL.wait_timeout, 28800)`; `300` on the two lock sessions | A batch's source session waits while the destination copies, verifies and commits; a shorter server value could close it under the batch. No batch session is held through a pause or a replication hold; the two lock sessions are. A lock session is checked every 30 seconds, and its 300 seconds bound how long a lost host keeps its locks ([The lock sessions must stay alive](README_OPERATIONS.md#the-lock-sessions-must-stay-alive)) |
+| `max_execution_time` | the endpoint's [`max_execution_time`](#source--destination), `0` when the file leaves it out; `0` on the replication gate's monitor sessions and on the session that waits for the tracking schema's creation lock | A server's global SELECT budget would end a long discovery, copy, verification or tracking read with MySQL error 3024. The driver's first read on a new connection, `SELECT @@max_allowed_packet`, runs before this value is set, under the server's global: a global short enough to end that read fails the connection whatever the file sets |
 | character set | `utf8mb4`, collated `utf8mb4_general_ci` (`SET NAMES` after authentication, so after any `init_connect`) | GoArchive reads and binds every value through the session's character set; a narrowed session would read text it cannot hold as `?` ([`SESSION_CHARSET_CHECK`](README_VALIDATION.md#session_charset_check)) |
 | `max_error_count` | raised from 0 to 1024 (source and destination) | GoArchive reads every statement's warnings ([`MAX_ERROR_COUNT_CHECK`](README_VALIDATION.md#max_error_count_check)) |
 | `group_replication_consistency` | set to `BEFORE_ON_PRIMARY_FAILOVER` when the session is `EVENTUAL` and the Group Replication plugin is `ACTIVE` (source and destination); a stronger value is kept, and a server without the plugin is left alone | A session behind this fence is held on a newly elected primary until it has applied its backlog, so no read or write is served from before it ([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)) |

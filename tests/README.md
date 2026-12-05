@@ -689,8 +689,11 @@ the seeded Sakila estate instead (for example `internal/key`'s key facts on `fil
 The suites open their pools as goarchive opens its own, through `database.OpenPool`: the same
 session pins, per-connection checks and pool checks, with the open-connection cap lifted, as the
 suites race more sessions than a run does. A server global a test stands in for (`sql_mode`,
-`max_execution_time`, `range_optimizer_max_mem_size`) is a `database.Global`, layered under the
-pins as a real global is. A few files open a raw pool on purpose: the `internal/database` pin
+`range_optimizer_max_mem_size`) is a `database.Global`, layered under the pins as a real global is.
+`database.Global` refuses a global that goarchive pins, `max_execution_time` among them, and a name
+given twice in any case, even with one value. A test that needs a SELECT budget sets the endpoint's
+`max_execution_time` instead, as a file does: `internal/lock`'s wait under a statement timer opens its
+pool at 1000. A few files open a raw pool on purpose: the `internal/database` pin
 tests, the engine's UTC refusal and INSERT diagnostics backstop, the trigger-visibility pool and
 the charset probes. `TestIntegrationPoolsUseOpenPool` (`tests/harness`) lists each one with its
 reason and fails on a raw open in any other integration test file.
@@ -782,7 +785,9 @@ server version. The rows are in [`envmatrix/rows.tsv`](envmatrix/rows.tsv), and 
 its expected outcome. Under every row a run must be exact, or refused at startup with a named
 error, or fail closed by name before it changes anything. The suites open goarchive's own
 pools, so under `max_error_count_0` a session at 0 is raised to 1024, or refused at open with
-`MAX_ERROR_COUNT_CHECK` for an account that may not raise it, as the binary refuses it. A row
+`MAX_ERROR_COUNT_CHECK` for an account that may not raise it, as the binary refuses it; under
+`max_execution_time_1000` a data session is pinned to `0` over the global, which
+`TestMySQLMaxExecutionTimeMatrixDefault` shows with roots whose reads sleep 1.5 s. A row
 expected to `pass` has no failing test. A row expected to `refuse:CODE|…` passes
 only if every failing test's own output cites one of those codes, a failing parent's own lines
 included. A panic, a timeout, a build failure, a test or package that started and never

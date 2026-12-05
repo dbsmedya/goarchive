@@ -443,6 +443,11 @@ GoArchive does not set either value: it is the server's or the account's setting
 caught up; the next run recovers what the log holds.
 ```
 
+**A SELECT that ran out of time is not a held statement.** A read that runs past its endpoint's
+[`max_execution_time`](README_CONFIGURATION.md#source--destination) ends with MySQL error 3024, not 3781 or 3797,
+and the run's diagnostic names the configured budget instead of either message above
+([A read that runs out of time](README_OPERATIONS.md#a-read-that-runs-out-of-time)).
+
 **Stopping a held run.** The first stop (a `SIGINT` or `SIGTERM`, or the socket's `stop`) is accepted and
 logged as `Stop requested`, but it takes effect at the next batch boundary, and a held statement never
 reaches one: the statement stays held. What ends it:
