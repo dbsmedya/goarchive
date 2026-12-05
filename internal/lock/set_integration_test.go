@@ -7,9 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,24 +19,21 @@ import (
 
 // These tests run on TEST_SOURCE_* (db1). Each pool is the test's own, so its connection
 // counts are the set's alone.
-func pool(t *testing.T) *sql.DB { return poolWith(t, nil) }
+func pool(t *testing.T) *sql.DB { return poolWith(t, 0) }
 
-// poolWith is pool with server globals the test emulates under the pins (database.Global).
-func poolWith(t *testing.T, params map[string]string) *sql.DB {
+// poolWith is pool for an endpoint whose max_execution_time is maxExecutionTime, as a
+// configuration file sets it (MXE-1): every session of the pool has that SELECT budget.
+func poolWith(t *testing.T, maxExecutionTime int64) *sql.DB {
 	t.Helper()
 	host, user, pass := os.Getenv("TEST_SOURCE_HOST"), os.Getenv("TEST_SOURCE_USER"), os.Getenv("TEST_SOURCE_PASSWORD")
 	port, _ := strconv.Atoi(os.Getenv("TEST_SOURCE_PORT"))
 	if host == "" || user == "" || port == 0 {
 		t.Fatal("integration environment not loaded: set -a; source tests/.env; set +a")
 	}
-	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, TLS: "disable"}
-	var globals []database.Global
-	for _, k := range slices.Sorted(maps.Keys(params)) {
-		globals = append(globals, database.Global{Name: k, Value: params[k]})
-	}
+	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, TLS: "disable", MaxExecutionTime: maxExecutionTime}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true, globals...)
+	db, err := database.OpenPool(t.Context(), &cfg, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -338,13 +338,21 @@ func BuildDSN(cfg *config.DatabaseConfig) string {
 	// verification each read at most 20 rows, so a wide table lost its last columns and an
 	// order left every line past the 20th behind, while the run reported success. 2^64-1 is
 	// the server's maximum, no limit; DEFAULT would mean the global value.
+	// MXE-1: a server's global max_execution_time is every new session's SELECT budget, and a
+	// root fetch, a discovery, a copy read or a verification read that ran longer failed the run
+	// with error 3024. Each endpoint's session takes the file's value instead: 0, no limit, unless
+	// the file sets source.max_execution_time or destination.max_execution_time. A replica pool's
+	// configuration never carries one (replicaDatabaseConfig), so a gate monitor is pinned at 0.
+	// The driver's own SELECT @@max_allowed_packet runs before this SET and still has the
+	// server's budget.
 	dsnCfg.Params = map[string]string{
-		"sql_select_limit": "18446744073709551615",
-		"sql_notes":        "1",
-		"time_zone":        "'+00:00'",
-		"sql_mode":         autoZeroMode("@@SESSION.sql_mode"),
-		"autocommit":       "1",
-		"wait_timeout":     waitTimeoutExpression,
+		"sql_select_limit":   "18446744073709551615",
+		"sql_notes":          "1",
+		"time_zone":          "'+00:00'",
+		"sql_mode":           autoZeroMode("@@SESSION.sql_mode"),
+		"autocommit":         "1",
+		"wait_timeout":       waitTimeoutExpression,
+		"max_execution_time": strconv.FormatInt(cfg.MaxExecutionTime, 10),
 	}
 
 	switch cfg.TLS {
