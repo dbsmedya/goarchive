@@ -28,9 +28,21 @@ func (c *Config) ValidateShared() error {
 	return nil
 }
 
-// Normalize applies the per-server replication defaults that Load applies after decoding.
+// Normalize applies the per-server replication defaults that Load applies after decoding, and
+// fills an empty global logging level, format or output with its default: a written empty value
+// is the same as leaving the key out (FLD-7).
 func (c *Config) Normalize() {
 	c.normalizeReplication()
+	defaults := DefaultConfig().Logging
+	if c.Logging.Level == "" {
+		c.Logging.Level = defaults.Level
+	}
+	if c.Logging.Format == "" {
+		c.Logging.Format = defaults.Format
+	}
+	if c.Logging.Output == "" {
+		c.Logging.Output = defaults.Output
+	}
 }
 
 // ValidateProcessingConfig checks a job's effective (merged) processing settings.

@@ -162,7 +162,8 @@ release belong to that release, so run that release, and do not drop them.
 
 Three inputs are refused by 3.1 earlier or more strictly than by 3.0: two that 3.0 accepted without
 honouring them, and a pool that 3.0 refused only when a run started. Each can stop a file or a
-command line that 3.0 let through, and each refusal names the setting and the way out.
+command line that 3.0 let through, and each refusal names the setting and the way out. One more
+item is not a refusal: a value 3.1 accepts as 3.0 did but reads differently.
 
 - **A non-empty `source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
   the tracking tables live on the destination server. Remove it, and set
@@ -170,10 +171,10 @@ command line that 3.0 let through, and each refusal names the setting and the wa
   was meant to be.
 - **An unknown `--log-level` or `--log-format` value** is a usage error (exit 2) on every command.
   3.0 fell back to `info` or `text`. A flag given with an empty value (`--log-level=`) is refused
-  too: leave the flag out instead. In the file an empty value is still accepted: an empty
-  `logging.level` means `info`; an empty global `logging.format` means `text` (leaving the key out
-  gives the default, `json`); an empty `logging.format` in a job's block means the global block's
-  value.
+  too: leave the flag out instead. In the file an empty `logging.level`, `logging.format` or
+  `logging.output` is still accepted, and is the same as leaving the key out.
+- **An empty global `logging.format`** (`format: ""`) now gives the default, `json`, where 3.0 gave
+  `text`. Write `format: text` to keep text.
 - **A pool too small for a run**, `source.max_connections: 1` or `destination.max_connections: 1`
   or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
   refused it only when a run started (exit 1). `0` still means the default
