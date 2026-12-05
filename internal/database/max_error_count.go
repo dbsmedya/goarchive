@@ -132,14 +132,17 @@ func readMaxErrorCount(ctx context.Context, c driver.QueryerContext) (uint64, er
 	return 0, fmt.Errorf("%w: %s returned %v (%T), want an unsigned integer", errProbeShape, maxErrorCountProbe, dest[0], dest[0])
 }
 
-// warningsConnector runs ensureMaxErrorCount, then ensureSessionCharset (CHS-1), then
-// ensureGroupConsistency (G12), on every physical connection its pool opens, startup and
-// replacements alike: the pools retire each connection within defaultConnMaxLife, and a
-// replacement takes the globals as they are then. A connection that fails a check is closed
-// and never reaches the pool.
+// warningsConnector runs ensureMaxErrorCount, then ensureSessionCharset (CHS-1), then reads
+// the session's PAD_CHAR_TO_FULL_LENGTH bit (PAD-1), then runs ensureGroupConsistency (G12), on
+// every physical connection its pool opens, startup and replacements alike: the pools retire
+// each connection within defaultConnMaxLife, and a replacement takes the globals as they are
+// then. Only a connection that has passed every check claims the pool's PAD bit, when unset, or
+// is compared with it. A connection that fails a check, or whose bit differs from the pool's,
+// is closed and never reaches the pool.
 type warningsConnector struct {
 	driver.Connector
 	addr string
+	pad  *padCharRecord // the pool's one record, shared by every copy of the connector
 }
 
 func (c warningsConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -155,11 +158,22 @@ func (c warningsConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	// The failover fence last (G12): the pins and the two checks above are not statements a fence holds, and the
+	// The PAD read reads no table, so a fence does not hold it either; its bit is claimed or compared only after the
+	// fence, so a connection the fence refuses never sets the pool's bit.
+	on, err := readSessionPadChar(ctx, conn, c.addr)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	// The failover fence last (G12): the pins and the checks above are not statements a fence holds, and the
 	// library's reads run on a session they have settled.
 	if err := ensureGroupConsistency(ctx, conn, c.addr); err != nil {
 		_ = conn.Close()
 		return nil, err
+	}
+	if !c.pad.admit(on) {
+		_ = conn.Close()
+		return nil, &PadCharSessionError{Addr: c.addr, On: on}
 	}
 	return conn, nil
 }
@@ -176,5 +190,5 @@ func poolConnector(mc *mysql.Config, addr string, readsWarnings bool) (driver.Co
 	if !readsWarnings {
 		return connector, nil
 	}
-	return warningsConnector{Connector: connector, addr: addr}, nil
+	return warningsConnector{Connector: connector, addr: addr, pad: &padCharRecord{}}, nil
 }

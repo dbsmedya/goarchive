@@ -29,7 +29,7 @@ func (e *KeySetError) Error() string {
 	if e.Destination {
 		return fmt.Sprintf("engine: %s on %s reached %d of %d requested keys, plus %d other rows; nothing was deleted. "+
 			"The destination returned key bytes the source did not: either a destination row was rewritten since its copy, "+
-			"or the two servers return keys differently (PAD_CHAR_TO_FULL_LENGTH in one server's global sql_mode only)",
+			"or a key did not round-trip through MySQL",
 			e.Statement, e.Table, e.Matched, e.Requested, e.Extra)
 	}
 	return fmt.Sprintf("engine: %s on %s reached %d of %d requested keys, plus %d other rows; nothing it did is kept. "+

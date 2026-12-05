@@ -387,3 +387,45 @@ func TestPadCharPoolsAreIndependent(t *testing.T) {
 		t.Error("a replica pool is wrapped in the checking connector, which reads the PAD bit")
 	}
 }
+
+// TestPadCharOn (PAD-1, spec §2): the bit is one of the sql_mode's comma-separated tokens, trimmed and compared without
+// case, as the AUTO_INCREMENT zero check compares its own; a token that only contains the name is not it.
+func TestPadCharOn(t *testing.T) {
+	for mode, want := range map[string]bool{
+		"":                        false,
+		"PAD_CHAR_TO_FULL_LENGTH": true,
+		padOn:                     true,
+		padOff:                    false,
+		"STRICT_TRANS_TABLES, pad_char_to_full_length ": true,
+		"NO_PAD_CHAR_TO_FULL_LENGTH":                    false,
+		"PAD_CHAR_TO_FULL_LENGTHS,ANSI":                 false,
+		"PAD_CHAR":                                      false,
+	} {
+		if got := PadCharOn(mode); got != want {
+			t.Errorf("PadCharOn(%q) = %v, want %v", mode, got, want)
+		}
+	}
+}
+
+// TestPadCharRecordStates (spec §4): a record is unset, then off or on; the first admission claims it, a later one
+// with the same bit is admitted and one with the other bit is not, and a refusal leaves the claimed bit as it was.
+func TestPadCharRecordStates(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		var r padCharRecord
+		if r.known {
+			t.Fatal("a new record is set")
+		}
+		if !r.admit(first) || !r.known || r.on != first {
+			t.Fatalf("the first admission of %v: known %v, on %v", first, r.known, r.on)
+		}
+		if !r.admit(first) {
+			t.Errorf("a second connection with the pool's bit %v was refused", first)
+		}
+		if r.admit(!first) {
+			t.Errorf("a connection with %v was admitted to a pool with %v", !first, first)
+		}
+		if r.on != first {
+			t.Errorf("a refusal changed the pool's bit to %v", r.on)
+		}
+	}
+}
