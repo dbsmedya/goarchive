@@ -132,7 +132,7 @@ type Result struct {
 	Group Group
 	// DestinationMaxAllowedPacket is the destination's max_allowed_packet as MAX_ALLOWED_PACKET_CHECK read it: the
 	// baseline the copy sizes its INSERTs under, with the copy writer's own value (L2). It is 0 when the check did not
-	// run (--skip-preflight-policy).
+	// run (--skip-dangerously-validate-preflight-allow-experimental).
 	DestinationMaxAllowedPacket uint64
 }
 

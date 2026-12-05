@@ -797,8 +797,10 @@ row. The judge (`envmatrix/judge`) decides each row from `go test -json`.
 A refusal row proves little by itself: the judge accepts one with no failing test, and a failing
 test that prints the row's code. So a row that a check depends on has a witness, a test that skips
 everywhere but its row, fails there when the row's setup did not apply, and must pass there; its
-failures do not print the code. `TestMySQLPadCharRowBothOn` is `sql_mode_pad_char`'s
-(`PAD_CHAR_TO_FULL_LENGTH` on both servers, `refuse:PAD_CHAR_KEY_CHECK`) and
+failures print no refusal code. What a witness's failure prints goes through `envmatrix/witness`'s
+`Redact`, which writes each code's `_CHECK` as `_check`, and `TestJudgeReadsNoRedactedCode`
+(`envmatrix/judge`) shows the judge reads neither PAD code once redacted. `TestMySQLPadCharRowBothOn`
+is `sql_mode_pad_char`'s (`PAD_CHAR_TO_FULL_LENGTH` on both servers, `refuse:PAD_CHAR_KEY_CHECK`) and
 `TestMySQLPadCharRowDestinationOnly` is `sql_mode_pad_char_dst`'s (on the destination only,
 `refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK`: a pair made of two schemas of the destination
 server has the mode on both sides, so the key check refuses `TestMySQLAPlainPairGetsNoGroupBlock`'s
@@ -1145,7 +1147,7 @@ The same stage with `TOPOLOGY=group` (`tests/scripts/run-tests.sh --integration-
 against gr1 as the source, gr-dest as the destination and gr-replica as the replica
 ([The group estate](#the-group-estate)); *Gate verify*'s `integration-group` job runs it on one image per
 series. **None of the group-only tests above skips here**: every one of them runs. What prints is the plain
-estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the ten rows below, fourteen in all
+estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the ten skips below, fourteen in all
 (measured before PAD-1's two row witnesses, MXE-1's and L2's 32 KiB control at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`;
 the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and 9.7.4). Each of the ten needs a server setting no estate has, and
 runs on its row of the environment matrix, or, for the 32 KiB control, in its own named run.
@@ -1314,7 +1316,7 @@ docker compose down -v      # the -v is what removes the data volumes
 | `e2e/lib/` | The E2E harness — engine, registry, assertions, estate helpers, the tracking-table reader and the interrupt/resume arm |
 | `e2e/<category>/NN-*.test.sh` | One declaration file per test, grouped by the command under test |
 | `harness/` | Database-free tests of the test infrastructure: the E2E library (against a fake `mysql-query.sh`), version and toolchain drift, the consumer policy, every tracked Markdown file's relative links and anchors (`TestDocLinks`), the doc headings that error messages quote (`TestErrorMessagesQuoteDocHeadings`), actionlint on the workflows (`TestWorkflowsPassActionlint`), and the integration suites' pools (`TestIntegrationPoolsUseOpenPool`) |
-| `envmatrix/` | The environment matrix: `rows.tsv`, `run-matrix.sh`, the judge, and `group/`, dbsgomysql's Group Replication cluster |
+| `envmatrix/` | The environment matrix: `rows.tsv`, `run-matrix.sh`, the judge, `witness/` (what a failing row witness prints through, so the judge reads no code from it), and `group/`, dbsgomysql's Group Replication cluster |
 | `scripts/check-servers.sh` | Database connectivity checker |
 | `scripts/get_sakila_db.sh` | Downloads the Sakila database |
 | `scripts/dump_master.js` | MySQL Shell script for schema dump |

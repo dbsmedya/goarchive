@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/dbsmedya/goarchive/v3/tests/envmatrix/witness"
 )
 
 // The environment-matrix rows that turn PAD_CHAR_TO_FULL_LENGTH on (tests/envmatrix/rows.tsv): on both servers, and on
@@ -66,8 +68,10 @@ const padJobs = `
 `
 
 // padWitness runs validate and the archive of padJobs on f and requires code in each one's output, and both servers'
-// rows unchanged. Its failures do not name code: the judge accepts a failing test that prints its row's code, so a
-// witness that failed must not.
+// rows unchanged. Its failures print no refusal code: the judge accepts a failing test whose output cites one of its
+// row's codes, and sql_mode_pad_char_dst's row accepts PAD_CHAR_KEY_CHECK beside its witness's own, so a failure that
+// printed the command's output as it came could pass the row. What a failure prints goes through witness.Redact,
+// which writes each code's _CHECK as _check; the row-count failures print counts only.
 func padWitness(t *testing.T, f fixture, code string) {
 	t.Helper()
 	ddl := []string{
@@ -84,10 +88,11 @@ func padWitness(t *testing.T, f fixture, code string) {
 	} {
 		out, err := execute(t, args...)
 		if err == nil {
-			t.Fatalf("%s accepted the job:\n%s", args[0], out)
+			t.Fatal(witness.Redact(fmt.Sprintf("%s accepted the job (codes end in _check here):\n%s", args[0], out)))
 		}
 		if !strings.Contains(out, code+": ") && !strings.Contains(err.Error(), code+": ") {
-			t.Errorf("%s: the row's refusal is not in its output:\n%s\nerror: %v", args[0], out, err)
+			t.Error(witness.Redact(fmt.Sprintf("%s: the row's refusal is not in its output (codes end in _check here):\n%s\nerror: %v",
+				args[0], out, err)))
 		}
 	}
 	for _, c := range []struct {
