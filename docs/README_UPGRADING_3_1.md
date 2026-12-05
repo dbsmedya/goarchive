@@ -20,6 +20,7 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
   - [The upgrade is one way](#the-upgrade-is-one-way)
 - [Configuration and flag changes](#configuration-and-flag-changes)
 - [`PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran](#pad_char_to_full_length-jobs-refused-that-30-ran)
+- [`CHAR` and `VARCHAR` relation columns: jobs refused that 3.0 ran](#char-and-varchar-relation-columns-jobs-refused-that-30-ran)
 
 ---
 
@@ -212,3 +213,32 @@ Turning the mode off for both data connections lets such a job run, but changes 
 columns selects, and a job with unfinished work resumes under the new setting: first read
 [Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work),
 which says how to reconcile the logged roots and what to review before a destructive job resumes.
+
+---
+
+## `CHAR` and `VARCHAR` relation columns: jobs refused that 3.0 ran
+
+3.1 refuses a relation whose `foreign_key` column is a `CHAR` and the parent key column it references a `VARCHAR`,
+or the reverse, at any level of the tree and any position of a composite relation
+([`RELATION_KEY_CHECK`](README_VALIDATION.md#relation_key_check)). It refuses it for every job type, in every
+collation and whatever the SQL mode, and under `--skip-dangerously-validate-preflight-allow-experimental` too. 3.0
+and the earlier 3.1 alphas ran such a job.
+
+**What they could do with it**, with the SQL modes at their defaults and a NO PAD collation (the `utf8mb4` collations
+with `0900` in their name, the default `utf8mb4_0900_ai_ci` among them): InnoDB holds the foreign key on the `CHAR`
+value's padded bytes, while the server returns that value without its padding and the collation counts trailing
+spaces, so discovery missed every child linked by a value shorter than the `CHAR` column's width. An archive or a
+purge then deleted those children uncopied through `ON DELETE CASCADE`, or detached them on the source through
+`ON DELETE SET NULL`; a copy-only left them out of the copy. With a `VARCHAR`
+parent key and a `CHAR` child `foreign_key` under `ON DELETE RESTRICT`, where the parent table held both `'x'` and
+`'x'` padded with spaces, a child of the other parent was moved or deleted. Each of these runs exited 0. Measured on 3.0.0: with a `CHAR(8)` parent key, a
+`VARCHAR(8)` child `foreign_key` and a cascade, an archive of three parents copied one child of three and the cascade
+deleted the other two, as the 3.1 alphas did.
+
+**Checking an archive already made.** `count` and `sha256` verification compare only the rows discovery found, so a
+finished run proves nothing here. Compare the archive's parent-to-child associations with a copy of the source from
+before the run.
+
+This rule is not [`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check), which refuses `CHAR` keys only
+while both data sessions have `PAD_CHAR_TO_FULL_LENGTH` on: a `CHAR` with a `VARCHAR` is refused with the mode off
+too. **Fix:** give both columns one type, `CHAR` or `VARCHAR`, on the source and the destination.
