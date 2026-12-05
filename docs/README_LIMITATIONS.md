@@ -160,8 +160,8 @@ watching memory ([Tuning throughput](README_OPERATIONS.md#tuning-throughput)).
 #### A value larger than the destination's `max_allowed_packet` fails its batch
 
 One value larger than the destination's `max_allowed_packet` cannot be sent, so its batch fails;
-raise `max_allowed_packet` above it. An INSERT whose values together exceed the destination's
-`max_allowed_packet` can be refused whole, though each value fits: lower `batch_size`.
+raise `max_allowed_packet` above it. So does a batch the copy cannot split to fit: one row whose
+inline values exceed the packet, or rarely rows of very different widths at a small packet.
 
 #### The copy transaction spans all tables
 

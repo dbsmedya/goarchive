@@ -839,8 +839,12 @@ The message names the server, the statement, the table and the bytes needed, and
 that fit: raise `max_allowed_packet` to at least that size; lower `batch_size` or
 `batch_delete_size` to the largest count that fits; or, for a statement at its cap, lower
 `range_optimizer_max_mem_size` (set it, when it is 0) to shrink the cap. INSERTs carry rows, not
-keys, and are not bounded here: the driver sends their large values separately, so what can still
-fail them is one value larger than the destination's packet, or rarely the whole statement
+keys, and are not bounded here: the copy sizes each by its bytes when it runs, against its
+connection's `max_allowed_packet` and the destination's value this check read (its connection's
+alone when the check was skipped), and splits a group of rows that does not fit
+([INSERT diagnostics and subdivision](README_OPERATIONS.md#insert-diagnostics-and-subdivision)). What
+can still fail one is a value larger than the destination's packet, or an INSERT the copy finds no
+way to split
 ([Known Limits](README_LIMITATIONS.md#a-value-larger-than-the-destinations-max_allowed_packet-fails-its-batch)).
 
 ---

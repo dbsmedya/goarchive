@@ -21,6 +21,7 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
 - [Configuration and flag changes](#configuration-and-flag-changes)
 - [`PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran](#pad_char_to_full_length-jobs-refused-that-30-ran)
 - [`CHAR` and `VARCHAR` relation columns: jobs refused that 3.0 ran](#char-and-varchar-relation-columns-jobs-refused-that-30-ran)
+- [Copy INSERTs sized by bytes](#copy-inserts-sized-by-bytes)
 
 ---
 
@@ -249,3 +250,20 @@ before the run.
 This rule is not [`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check), which refuses `CHAR` keys only
 while both data sessions have `PAD_CHAR_TO_FULL_LENGTH` on: a `CHAR` with a `VARCHAR` is refused with the mode off
 too. **Fix:** give both columns one type, `CHAR` or `VARCHAR`, on the source and the destination.
+
+---
+
+## Copy INSERTs sized by bytes
+
+3.1 sizes each copy INSERT by the bytes the driver sends, against the destination's `max_allowed_packet`, and
+splits a group of rows that does not fit, within the batch's one destination transaction
+([INSERT diagnostics and subdivision](README_OPERATIONS.md#insert-diagnostics-and-subdivision)). With the same rows
+and writer settings, 3.1 keeps each copy INSERT that previously fit. It splits common oversized groups, such as many
+short values that the driver sends inline. A mixed-width group at a small packet can still be refused if the copy
+cannot find a split.
+
+The refusal's remedy changed. When no INSERT of a batch can be sent, the error names the table and asks you to raise
+`max_allowed_packet` on the destination, then reconnect and rerun. 3.0 and the earlier 3.1 alphas also offered a lower
+`batch_size`, which may not help: the driver sends a value apart from the INSERT only when it is long for the number
+of values sharing the packet, so one row can need more bytes than two. A single value larger than the packet is
+refused as before, by its column and size.

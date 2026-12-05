@@ -807,7 +807,16 @@ server has the mode on both sides, so the key check refuses `TestMySQLAPlainPair
 unchanged. On `sql_mode_pad_char`, `TestMySQLPadCharPayloadControl`
 passes too: a job with integer keys and a `CHAR` payload is not refused. `TestMatrixPadCharRowsDeclared`
 (`tests/harness`) ties each witness to its row, as `TestMatrixPacketRowDeclared` ties
-`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row.
+`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row, and
+`TestMatrixInlinePacketRowDeclared` ties `TestMySQLArchiveInlineValuesWiderThanThePacket` to it: that test
+runs everywhere, and on that row asserts the 4 MiB destination first.
+
+One control runs outside the matrix, on a throwaway server of its own: `TestMySQLArchiveTwoRowLongDataControl`
+needs a global `max_allowed_packet` of 32768, where two rows of 259-byte `BLOB`s fit one INSERT and one row does
+not. Start a server with `--max-allowed-packet=32768`, point `TEST_DEST_*` at it (the test puts both its schemas
+there), and run `TEST_PACKET_32K=1 go test -tags=integration -count=1 ./cmd/goarchive/cmd -run
+'^TestMySQLArchiveTwoRowLongDataControl$'`. With `TEST_PACKET_32K=1` a server at another value, or a skip, fails
+it; without it, it skips ([Expected skips](#expected-skips)).
 
 | Kind | What the runner does |
 |---|---|
@@ -1255,6 +1264,7 @@ skip.
 | `TEST_DEST_DB` | sakila_archive | Destination database name |
 | `TEST_REPLICA_HOST` | 127.0.0.1 | Replica MySQL host (replication-lag tests) |
 | `TEST_REPLICA_PORT` | 3308 | Replica MySQL port |
+| `TEST_PACKET_32K` | (unset) | `1` runs `TestMySQLArchiveTwoRowLongDataControl` against `TEST_DEST_*`, a throwaway server at `max_allowed_packet` 32768 ([Environment matrix](#environment-matrix)); unset, it skips |
 | `TEST_MATRIX_ROW` | (unset) | The environment-matrix row the suites run under; `run-matrix.sh` sets it for each row. A test tied to one row reads it, so on that row it fails instead of skipping when the row's setup did not apply |
 | `REPL_USER` | repl | Replication account created on db1 and used by db3 |
 | `REPL_PASSWORD` | (from .env) | Its password. Injected into SQL as a single-quoted literal, so a value containing a single quote is **rejected**, not escaped. |
