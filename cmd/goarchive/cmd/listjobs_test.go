@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,52 @@ func TestListJobsRefusesA2xFile(t *testing.T) {
 	old := writeConfig(t, "\nsource:\n  host: h\n  user: u\n  database: s\ndestination:\n  host: h\n  user: u\n  database: d\njobs:\n  j:\n    root_table: t\n    primary_key: id\n    where: \"1=1\"\n")
 	if _, err := execute(t, "list-jobs", "-c", old); err == nil || !strings.Contains(err.Error(), "docs/README_UPGRADING_3_0.md") {
 		t.Errorf("list-jobs on a 2.x file = %v", err)
+	}
+}
+
+// TestListJobsExecutionTime (MXE-1): a file with source.max_execution_time and
+// destination.max_execution_time loads, and list-jobs lists its job; a value out of MySQL's range
+// is a usage error, exit 2, naming the endpoint's key and the range, before anything connects
+// (the servers here refuse every connection).
+func TestListJobsExecutionTime(t *testing.T) {
+	file := func(src, dst string) string {
+		return writeConfig(t, fmt.Sprintf(`
+source:
+  host: 127.0.0.1
+  port: 1
+  user: u
+  database: src
+  max_execution_time: %s
+destination:
+  host: 127.0.0.1
+  port: 1
+  user: u
+  database: dst
+  max_execution_time: %s
+jobs:
+  purge_old:
+    job_type: purge
+    root_table: t
+    primary_key: id
+    where: "1=1"
+`, src, dst))
+	}
+	for _, tc := range []struct{ src, dst string }{{"42", "0"}, {"1.5", "4294967295"}} {
+		stdout, stderr, code := mainStreams(t, "list-jobs", "-c", file(tc.src, tc.dst))
+		if code != exitOK || !strings.Contains(stdout, "1. purge_old (purge)") {
+			t.Errorf("list-jobs with source %s, destination %s: exit %d, want 0 and the job listed\nstdout: %s\nstderr: %s",
+				tc.src, tc.dst, code, stdout, stderr)
+		}
+	}
+	for _, tc := range []struct{ src, dst, want string }{
+		{"-1", "0", "source.max_execution_time: must be between 0 and 4294967295 milliseconds"},
+		{"0", "4294967296", "destination.max_execution_time: must be between 0 and 4294967295 milliseconds"},
+	} {
+		stdout, stderr, code := mainStreams(t, "list-jobs", "-c", file(tc.src, tc.dst))
+		if code != exitUsage || !strings.Contains(stderr, tc.want) {
+			t.Errorf("list-jobs with source %s, destination %s: exit %d, want 2 and %q\nstdout: %s\nstderr: %s",
+				tc.src, tc.dst, code, tc.want, stdout, stderr)
+		}
 	}
 }
 

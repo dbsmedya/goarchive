@@ -40,6 +40,10 @@ sql_select_limit_20	dynamic	SET GLOBAL sql_select_limit = 20	pass
 # binary refuses it (M7c-F6). The runtime backstop is TestMySQLInsertDiagnosticsRetention's
 # raw capacity-0 case.
 max_error_count_0	dynamic	SET GLOBAL max_error_count = 0	refuse:MAX_ERROR_COUNT_CHECK
+# max_execution_time_1000: a global SELECT budget of 1 s on both servers. goarchive pins its data
+# sessions at 0 unless the file sets a budget (MXE-1); TestMySQLMaxExecutionTimeMatrixDefault archives
+# roots whose where predicate sleeps 1.5 s, and skips everywhere else
+max_execution_time_1000	dynamic	SET GLOBAL max_execution_time = 1000	pass
 # init_connect_set_names: a narrowing init_connect for accounts without CONNECTION_ADMIN; goarchive's
 # SET NAMES runs after it and restores utf8mb4 (CHS-1, TestMySQLInitConnectCharset)
 init_connect_set_names	dynamic	SET GLOBAL init_connect = 'SET NAMES latin1'	pass

@@ -13,10 +13,10 @@ import (
 
 const packetTest = "TestMySQLArchiveValueLargerThanThePacket"
 
-// rowWitness is a test that skips everywhere but one environment-matrix row, keyed on the
-// row's name, which a const of its file holds: the file (under the repository), the test, the
-// const, whether the row sets the destination only (a "dst:" setup) or both servers, and the
-// verdict the row expects.
+// rowWitness is a test keyed on one environment-matrix row's name, which a const of its file
+// holds: a test that skips everywhere but the row, or one that checks the row's setting only there
+// (MXE-1's pool test). It names the file (under the repository), the test, the const, whether the
+// row sets the destination only (a "dst:" setup) or both servers, and the verdict the row expects.
 type rowWitness struct {
 	file, test, constName string
 	dstOnly               bool
@@ -32,6 +32,12 @@ var (
 		"refuse:PAD_CHAR_KEY_CHECK"}
 	padDstWitness = rowWitness{"cmd/goarchive/cmd/pad_char_integration_test.go", "TestMySQLPadCharRowDestinationOnly", "padCharDstRow", true,
 		"refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK"}
+	// MXE-1's: the witness that archives under a global max_execution_time of 1000 and skips
+	// elsewhere, and the pool test whose check that the row's global is 1000 runs on the row only.
+	executionTimeWitness = rowWitness{"cmd/goarchive/cmd/execution_time_integration_test.go", "TestMySQLMaxExecutionTimeMatrixDefault",
+		"maxExecutionTimeRow", false, "pass"}
+	executionTimePoolsWitness = rowWitness{"internal/database/execution_time_integration_test.go", "TestMySQLDataPoolExecutionTimes",
+		"maxExecutionTimeRow", false, "pass"}
 )
 
 // packetRowProblem says why the matrix row, w's test and the skip lists do not tie the test to
@@ -224,31 +230,6 @@ func TestMatrixPacketRowDeclared(t *testing.T) {
 // its refusal, and nothing skips the witness. Green on arrival; its red is the table of
 // mismatched copies, each failing for the reason it names.
 func TestMatrixPadCharRowsDeclared(t *testing.T) {
-	read := func(p string) string { return readFixture(t, filepath.Join("..", "..", p)) }
-	rows, src := read("tests/envmatrix/rows.tsv"), read(padBothWitness.file)
-	skips, runner := read("tests/envmatrix/gh-skip.txt"), read("tests/envmatrix/run-matrix.sh")
-	swap := func(s, old, new string) string {
-		t.Helper()
-		if !strings.Contains(s, old) {
-			t.Fatalf("fixture lacks %q", old)
-		}
-		return strings.Replace(s, old, new, 1)
-	}
-	// side moves row's setup to the servers its witness does not need: a destination-only row
-	// loses its "dst:", a row of both servers gains one.
-	side := func(rows, row string, dstOnly bool) string {
-		t.Helper()
-		if dstOnly {
-			return swap(rows, "\n"+row+"\tdynamic\tdst: ", "\n"+row+"\tdynamic\t")
-		}
-		return swap(rows, "\n"+row+"\tdynamic\t", "\n"+row+"\tdynamic\tdst: ")
-	}
-	sideSays := func(row string, dstOnly bool) string {
-		if dstOnly {
-			return "row " + row + " is not a dynamic dst: row"
-		}
-		return "row " + row + " is not a dynamic row of both servers"
-	}
 	for _, w := range []struct {
 		rowWitness
 		row, call string
@@ -257,38 +238,102 @@ func TestMatrixPadCharRowsDeclared(t *testing.T) {
 		{padDstWitness, "sql_mode_pad_char_dst", "padRow(t, padCharDstRow, "},
 	} {
 		t.Run(w.test, func(t *testing.T) {
-			if why := packetRowProblem(w.rowWitness, rows, src, skips, runner); why != "" {
-				t.Fatalf("committed files: %s", why)
-			}
-			const decl = "\tdynamic\t"
-			for _, tc := range []struct {
-				name, rows, src, skips, runner, says string
-			}{
-				{"a renamed row", swap(rows, "\n"+w.row+decl, "\n"+w.row+"_x"+decl), src, skips, runner,
-					"no row " + w.row + " in rows.tsv"},
-				{"a commented-out row", swap(rows, "\n"+w.row+decl, "\n#"+w.row+decl), src, skips, runner,
-					"no row " + w.row + " in rows.tsv"},
-				{"a renamed const", rows, swap(src, `"`+w.row+`"`, `"`+w.row+`_x"`), skips, runner,
-					"no row " + w.row + "_x in rows.tsv"},
-				{"a renamed test", rows, swap(src, "func "+w.test+"(", "func "+w.test+"Renamed2("), skips, runner,
-					"no " + w.test},
-				{"a test that ignores the row", rows, swap(src, w.call, `padRow(t, "", `), skips, runner,
-					w.test + " does not use " + w.constName},
-				{"another verdict", swap(rows, "\t"+w.verdict+"\n", "\tpass\n"), src, skips, runner,
-					"row " + w.row + " expects pass, not " + w.verdict},
-				{"the other servers", side(rows, w.row, w.dstOnly), src, skips, runner, sideSays(w.row, w.dstOnly)},
-				{"skipped on GitHub", rows, src, skips + w.test + " # no reason\n", runner,
-					"gh-skip.txt skips " + w.test},
-				{"skipped on GitHub by a prefix", rows, src, skips + "TestMySQLPadCharRow # a prefix\n", runner,
-					"gh-skip.txt skips " + w.test},
-				{"skipped by the runner", rows, src, skips, swap(runner, `SKIP="TestMySQLLiveReplicationGate|`, `SKIP="`+w.test+`|TestMySQLLiveReplicationGate|`),
-					"run-matrix.sh skips " + w.test},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					if got := packetRowProblem(w.rowWitness, tc.rows, tc.src, tc.skips, tc.runner); got != tc.says {
-						t.Errorf("problem = %q, want %q", got, tc.says)
-					}
-				})
+			checkRowWitness(t, w.rowWitness, w.row, "TestMySQLPadCharRow", func(src string) string {
+				return swapOnce(t, src, w.call, `padRow(t, "", `)
+			})
+		})
+	}
+}
+
+// TestMatrixExecutionTimeRowDeclared (MXE-1, the branch review's finding 3): the row
+// max_execution_time_1000 has a witness that skips everywhere but there and must pass there, and
+// a pool test whose check that the row's global is 1000 runs there only. Each is keyed on the row's
+// name by a const of its own file, so a renamed row or const, or a test that compares the row with
+// a copy of its name, fails here instead of leaving the row unwitnessed or the check unrun while
+// the test stays green. Green on arrival; its red is the table of mismatched copies, each failing
+// for the reason it names.
+func TestMatrixExecutionTimeRowDeclared(t *testing.T) {
+	const row = "max_execution_time_1000"
+	for _, w := range []struct {
+		rowWitness
+		prefix string
+	}{{executionTimeWitness, "TestMySQLMaxExecutionTime"}, {executionTimePoolsWitness, "TestMySQLDataPool"}} {
+		t.Run(w.test, func(t *testing.T) {
+			checkRowWitness(t, w.rowWitness, row, w.prefix, func(src string) string {
+				// A test that compares TEST_MATRIX_ROW with a copy of the row's name.
+				i := strings.Index(src, "func "+w.test+"(")
+				if i < 0 {
+					t.Fatalf("fixture lacks %s", w.test)
+				}
+				return src[:i] + strings.ReplaceAll(src[i:], w.constName, strconv.Quote(row))
+			})
+		})
+	}
+}
+
+// swapOnce returns s with its first old replaced by new, and fails the test when s lacks old.
+func swapOnce(t *testing.T, s, old, new string) string {
+	t.Helper()
+	if !strings.Contains(s, old) {
+		t.Fatalf("fixture lacks %q", old)
+	}
+	return strings.Replace(s, old, new, 1)
+}
+
+// checkRowWitness checks w, the witness of row, on the committed files, then on the table of
+// mismatched copies, each failing for the reason it names. prefix is a prefix of w's test that a
+// skip list could hold; ignore returns w's file with its test no longer reading w.constName.
+func checkRowWitness(t *testing.T, w rowWitness, row, prefix string, ignore func(src string) string) {
+	t.Helper()
+	read := func(p string) string { return readFixture(t, filepath.Join("..", "..", p)) }
+	rows, src := read("tests/envmatrix/rows.tsv"), read(w.file)
+	skips, runner := read("tests/envmatrix/gh-skip.txt"), read("tests/envmatrix/run-matrix.sh")
+	if why := packetRowProblem(w, rows, src, skips, runner); why != "" {
+		t.Fatalf("committed files: %s", why)
+	}
+	const decl = "\tdynamic\t"
+	// The row's own line, to give it another verdict: pass for a refusal row, a refusal for a
+	// pass row.
+	start := strings.Index(rows, "\n"+row+decl) + 1
+	line := rows[start : start+strings.Index(rows[start:], "\n")]
+	other := "pass"
+	if w.verdict == "pass" {
+		other = "refuse:MAX_ERROR_COUNT_CHECK"
+	}
+	// The row's setup moved to the servers w does not need: a destination-only row loses its
+	// "dst:", a row of both servers gains one.
+	var side, sideSays string
+	if w.dstOnly {
+		side, sideSays = swapOnce(t, rows, "\n"+row+decl+"dst: ", "\n"+row+decl), "row "+row+" is not a dynamic dst: row"
+	} else {
+		side, sideSays = swapOnce(t, rows, "\n"+row+decl, "\n"+row+decl+"dst: "), "row "+row+" is not a dynamic row of both servers"
+	}
+	for _, tc := range []struct {
+		name, rows, src, skips, runner, says string
+	}{
+		{"a renamed row", swapOnce(t, rows, "\n"+row+decl, "\n"+row+"_x"+decl), src, skips, runner,
+			"no row " + row + " in rows.tsv"},
+		{"a commented-out row", swapOnce(t, rows, "\n"+row+decl, "\n#"+row+decl), src, skips, runner,
+			"no row " + row + " in rows.tsv"},
+		{"a renamed const", rows, swapOnce(t, src, `"`+row+`"`, `"`+row+`_x"`), skips, runner,
+			"no row " + row + "_x in rows.tsv"},
+		{"a renamed test", rows, swapOnce(t, src, "func "+w.test+"(", "func "+w.test+"Renamed2("), skips, runner,
+			"no " + w.test},
+		{"a test that ignores the row", rows, ignore(src), skips, runner,
+			w.test + " does not use " + w.constName},
+		{"another verdict", swapOnce(t, rows, line, strings.TrimSuffix(line, "\t"+w.verdict)+"\t"+other), src, skips, runner,
+			"row " + row + " expects " + other + ", not " + w.verdict},
+		{"the other servers", side, src, skips, runner, sideSays},
+		{"skipped on GitHub", rows, src, skips + w.test + " # no reason\n", runner,
+			"gh-skip.txt skips " + w.test},
+		{"skipped on GitHub by a prefix", rows, src, skips + prefix + " # a prefix\n", runner,
+			"gh-skip.txt skips " + w.test},
+		{"skipped by the runner", rows, src, skips, swapOnce(t, runner, `SKIP="TestMySQLLiveReplicationGate|`, `SKIP="`+w.test+`|TestMySQLLiveReplicationGate|`),
+			"run-matrix.sh skips " + w.test},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := packetRowProblem(w, tc.rows, tc.src, tc.skips, tc.runner); got != tc.says {
+				t.Errorf("problem = %q, want %q", got, tc.says)
 			}
 		})
 	}
