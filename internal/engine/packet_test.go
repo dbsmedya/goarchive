@@ -50,6 +50,8 @@ func TestPacketError(t *testing.T) {
 	}
 }
 
+// TestPacketErrorMessage: a value too large names itself and the packet it needs; a statement too large asks for a
+// larger packet and a new connection (L2): a lower batch_size may not help, as one row can need more bytes than two.
 func TestPacketErrorMessage(t *testing.T) {
 	for _, tc := range []struct {
 		err  *PacketError
@@ -60,13 +62,16 @@ func TestPacketErrorMessage(t *testing.T) {
 				"nothing was logged or deleted", "Raise max_allowed_packet on the destination above 5242880 bytes"}},
 		{&PacketError{Table: "pages"},
 			[]string{"an INSERT into pages", "larger than the destination's max_allowed_packet",
-				"nothing was logged or deleted", "Raise max_allowed_packet on the destination", "lower batch_size"}},
+				"nothing was logged or deleted", "Raise max_allowed_packet on the destination, then reconnect and rerun"}},
 	} {
 		msg := tc.err.Error()
 		for _, w := range tc.want {
 			if !strings.Contains(msg, w) {
 				t.Errorf("%+v: message %q lacks %q", *tc.err, msg, w)
 			}
+		}
+		if strings.Contains(msg, "batch_size") {
+			t.Errorf("%+v: message %q names batch_size", *tc.err, msg)
 		}
 	}
 }

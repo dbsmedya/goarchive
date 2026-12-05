@@ -433,20 +433,32 @@ accepted and counted in the run report; the source originals may then be deleted
 One INSERT carries at most as many rows as the session keeps warnings for (`max_error_count`,
 1024 by default), and within MySQL's 65,535 placeholders, so every condition can be read back: a
 5,000-row chunk of a 13-column table becomes INSERTs of 1024, 1024, 1024, 1024 and 904 rows in
-the same transaction. Each copy reads the session's `sql_notes`, `sql_mode` and
-`max_error_count` first and refuses facts it cannot prove. DATE, DATETIME and TIMESTAMP values
-are read and copied as SQL text, never normalized.
+the same transaction, when each fits the packet (below). Each copy reads the session's `sql_notes`,
+`sql_mode`, `max_error_count` and `max_allowed_packet` first and refuses facts it cannot prove.
+DATE, DATETIME and TIMESTAMP values are read and copied as SQL text, never normalized.
 
 Every key-addressed statement (copy read, verification, discovery, delete chunk) is checked the
 same way for warning 3170, the range optimizer's fall-back to a full scan: it fails the batch,
 and so does a session that kept fewer warnings than the statement raised, since the 3170 could
 be among the rest.
 
+An INSERT must also fit the destination's `max_allowed_packet`, as its statement text and as its
+values. The driver sends a long value on its own, as long data, and every other value inline, so
+many short values can make one INSERT larger than the packet. The copy sizes each INSERT by those
+bytes, against its connection's `max_allowed_packet` and, unless preflight's policy was skipped,
+the destination's value preflight read, and cuts a group of rows that does not fit into INSERTs
+that do; a group that fits stays one INSERT. The INSERTs of a cut group run in the batch's one
+destination transaction, each followed by the read of its conditions: the transaction is no
+smaller, so a Group Replication transaction size limit applies as before.
+
 One value larger than the destination's `max_allowed_packet` cannot be sent: its batch fails, and
 nothing of the batch is logged or deleted. The error names the table, the column and the size of
-the value. Raise `max_allowed_packet` on the destination above that size, then rerun. An INSERT
-whose values together exceed the packet can be refused whole even though each value fits; then the
-error asks for a larger `max_allowed_packet` or a lower `batch_size`.
+the value. Raise `max_allowed_packet` on the destination above that size, then rerun. When the copy
+finds no INSERT it can send, for one row whose values go inline and exceed the packet, or rarely
+for rows of very different widths at a small packet, the batch fails the same way and the error
+names the table: raise `max_allowed_packet` on the destination, then reconnect and rerun, as a
+session keeps the value it connected with. A lower `batch_size` may not help: one row can need more
+bytes than two.
 
 Source and destination SQL modes need not match, with one exception: `PAD_CHAR_TO_FULL_LENGTH` must be on for
 both data connections or off for both ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)),

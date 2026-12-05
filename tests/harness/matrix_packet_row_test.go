@@ -26,6 +26,10 @@ type rowWitness struct {
 var (
 	// packetWitness is PKT-1's: a value larger than the destination's packet only.
 	packetWitness = rowWitness{"cmd/goarchive/cmd/packet_integration_test.go", packetTest, "packetDstRow", true, "pass"}
+	// inlineWitness is L2's: many short values sent inline, whose INSERT is larger than a 4 MiB packet. It runs
+	// everywhere; on the destination-only row it asserts the 4 MiB destination, so a setup that did not apply fails.
+	inlineWitness = rowWitness{"cmd/goarchive/cmd/packet_integration_test.go", "TestMySQLArchiveInlineValuesWiderThanThePacket",
+		"packetDstRow", true, "pass"}
 	// The PAD-1 witnesses pass on refusal rows: the judge accepts a refusal row with no failing
 	// test, so each row has a test that must pass there, which a rename must not silence.
 	padBothWitness = rowWitness{"cmd/goarchive/cmd/pad_char_integration_test.go", "TestMySQLPadCharRowBothOn", "padCharBothRow", false,
@@ -269,6 +273,16 @@ func TestMatrixExecutionTimeRowDeclared(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestMatrixInlinePacketRowDeclared (L2): the inline-values archive checks its setup on max_allowed_packet_dst_4m,
+// keyed on the row's name by packetDstRow, and nothing skips it, so a renamed row or const, or a test that compares
+// the row with a copy of its name, fails here instead of leaving the row's check unrun while the test stays green.
+// Green on arrival; its red is the table of mismatched copies, each failing for the reason it names.
+func TestMatrixInlinePacketRowDeclared(t *testing.T) {
+	checkRowWitness(t, inlineWitness, "max_allowed_packet_dst_4m", "TestMySQLArchiveInline", func(src string) string {
+		return swapOnce(t, src, `os.Getenv("TEST_MATRIX_ROW"); row == packetDstRow {`, `os.Getenv("TEST_MATRIX_ROW"); row == "" {`)
+	})
 }
 
 // swapOnce returns s with its first old replaced by new, and fails the test when s lacks old.

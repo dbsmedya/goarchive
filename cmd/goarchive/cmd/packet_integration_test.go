@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/dbsmedya/goarchive/v3/internal/engine"
@@ -127,4 +128,177 @@ func TestMySQLArchiveValueLargerThanThePacket(t *testing.T) {
 	if got := scalar(t, f.dst, fmt.Sprintf("SELECT COUNT(*) FROM archiver_job_log_%d", id)); got != 0 {
 		t.Errorf("log rows = %d, want none", got)
 	}
+}
+
+// inlineColumns is t64's value columns: with the integer key, 64 columns.
+const inlineColumns = 63
+
+// inlineJobs archives t64 under sha256 verification.
+const inlineJobs = `
+  archive_t64:
+    job_type: archive
+    root_table: t64
+    primary_key: id
+    where: "1=1"
+    verification: sha256
+`
+
+// inlineValue is the SQL of row id's value in column k: 63 ASCII bytes, unique to the row and column.
+func inlineValue(id string, k int) string {
+	return fmt.Sprintf("LPAD(CONCAT(%s, ':%d'), 63, '.')", id, k)
+}
+
+// TestMySQLArchiveInlineValuesWiderThanThePacket (L2): an INSERT of many short values is larger than the
+// destination's max_allowed_packet although no value is near it. The driver sends a value shorter than
+// max_allowed_packet/(parameters+1) inline, so 1,023 rows of 64 columns with 63-byte values need about 4.27 MB in one
+// EXECUTE, more than a 4 MiB packet allows, and the batch fails whole (Codex's measurement: PacketError at 4 MiB,
+// "driver: bad connection" at 64 KiB, the source kept). The copy now sizes each INSERT by bytes and splits it, so the
+// archive of 1,050 rows at batch_size 1024 completes with every value intact. On the estate (64 MiB) it is a smoke
+// test; on the matrix row packetDstRow it asserts the 4 MiB destination and a stock INSERT of at least 1,005 rows,
+// the measured failing size, so a setup that did not apply cannot pass; the rows max_allowed_packet_4m and
+// max_allowed_packet_64k run it too.
+func TestMySQLArchiveInlineValuesWiderThanThePacket(t *testing.T) {
+	const rows = 1050
+	f := newFixture(t, "packetinline", inlineJobs)
+	setConfig(t, f, "processing:\n  batch_size: 2\n  batch_delete_size: 2\n", "processing:\n  batch_size: 1024\n  batch_delete_size: 1024\n")
+	if row := os.Getenv("TEST_MATRIX_ROW"); row == packetDstRow {
+		packet := scalar(t, f.dst, "SELECT @@GLOBAL.max_allowed_packet")
+		capacity := scalar(t, f.dst, "SELECT @@GLOBAL.max_error_count")
+		if capacity == 0 {
+			capacity = 1024 // the pool raises a session at 0 (MAX_ERROR_COUNT_CHECK)
+		}
+		chunk := min(1024, 65535/(inlineColumns+1), capacity)
+		if packet != 4<<20 || chunk < 1005 {
+			t.Fatalf("row %s: destination max_allowed_packet %d and a stock INSERT of %d rows; want 4194304 and at least 1005: "+
+				"the row's setup did not apply", row, packet, chunk)
+		}
+	}
+	cols, values, same := []string{"id INT NOT NULL PRIMARY KEY"}, []string{"n"}, []string{}
+	for k := 1; k <= inlineColumns; k++ {
+		cols = append(cols, fmt.Sprintf("c%d VARCHAR(63) CHARACTER SET ascii NOT NULL", k))
+		values = append(values, inlineValue("n", k))
+		same = append(same, fmt.Sprintf("c%d = %s", k, inlineValue("id", k)))
+	}
+	ddl := "CREATE TABLE t64 (" + strings.Join(cols, ", ") + ") ENGINE=InnoDB"
+	mustExec(t, f.src, ddl)
+	mustExec(t, f.dst, ddl)
+	digits := "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 " +
+		"UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
+	mustExec(t, f.src, fmt.Sprintf("INSERT INTO t64 SELECT %s FROM (SELECT a.d + 10*b.d + 100*c.d + 1000*e.d AS n "+
+		"FROM %s a, %s b, %s c, (SELECT 0 d UNION ALL SELECT 1) e) s WHERE n < %d", strings.Join(values, ", "), digits, digits, digits, rows))
+
+	if out, err := execute(t, "archive", "-c", f.config, "--job", "archive_t64"); err != nil {
+		t.Fatalf("archive of %d rows of %d inline values: %v\n%s", rows, inlineColumns, err, out)
+	}
+	if got := scalar(t, f.src, "SELECT COUNT(*) FROM t64"); got != 0 {
+		t.Errorf("source t64 = %d rows, want none", got)
+	}
+	if got := scalar(t, f.dst, "SELECT COUNT(*) FROM t64 WHERE id BETWEEN 0 AND 1049 AND "+strings.Join(same, " AND ")); got != rows {
+		t.Errorf("destination t64 rows with every value as seeded = %d, want %d", got, rows)
+	}
+}
+
+// packet32kRun names the explicit run of TestMySQLArchiveTwoRowLongDataControl: a throwaway server whose global
+// max_allowed_packet is 32768, as both the source's and the destination's server (TEST_DEST_*).
+const packet32kRun = "TEST_PACKET_32K"
+
+// blobJobs archives blobs under sha256 verification.
+const blobJobs = `
+  archive_blobs:
+    job_type: archive
+    root_table: blobs
+    primary_key: id
+    where: "1=1"
+    verification: sha256
+`
+
+// TestMySQLArchiveTwoRowLongDataControl (L2, Codex review finding 1): fewer rows can need a larger packet. With
+// an integer key and 124 BLOBs of 259 bytes, one row's EXECUTE is 32,773 bytes at a 32 KiB packet, as the driver
+// sends a value under max_allowed_packet/(parameters+1) inline (260 bytes for one row), while two rows stream every
+// BLOB as long data (130 bytes) and send 559. So an INSERT that fits is kept whole: at batch_size 2 the archive
+// completes; at batch_size 1 the one row cannot be sent at all, and the batch fails with the table's PacketError,
+// whose remedy is the packet, not a smaller batch, and nothing is copied, logged or deleted. It runs only in its
+// named run (packet32kRun=1, TEST_DEST_* on a throwaway 32 KiB server, tests/README.md); elsewhere it skips, and
+// in its run a skip is a failure.
+func TestMySQLArchiveTwoRowLongDataControl(t *testing.T) {
+	if os.Getenv(packet32kRun) != "1" {
+		t.Skipf("%s is not 1: the control needs a throwaway destination whose max_allowed_packet is 32768", packet32kRun)
+	}
+	t.Cleanup(func() {
+		if t.Skipped() {
+			t.Errorf("skipped in its named run %s=1, where it must run", packet32kRun)
+		}
+	})
+	if got := scalar(t, serverFor(t, "TEST_DEST").open(t, ""), "SELECT @@GLOBAL.max_allowed_packet"); got != 32768 {
+		t.Fatalf("%s=1, but TEST_DEST's max_allowed_packet is %d, want 32768: the run's server is not set up", packet32kRun, got)
+	}
+	cols, lengths := []string{"id INT NOT NULL PRIMARY KEY"}, []string{}
+	for k := 1; k <= 124; k++ {
+		cols = append(cols, fmt.Sprintf("b%d BLOB", k))
+		lengths = append(lengths, fmt.Sprintf("LENGTH(b%d)", k))
+	}
+	ddl := "CREATE TABLE blobs (" + strings.Join(cols, ", ") + ") ENGINE=InnoDB"
+	seed := func(t *testing.T, f fixture, fill byte) {
+		t.Helper()
+		for id := 1; id <= 2; id++ {
+			values := []string{fmt.Sprint(id)}
+			for k := 1; k <= 124; k++ {
+				values = append(values, fmt.Sprintf("REPEAT('%c', 259)", fill+byte((id+k)%20)))
+			}
+			mustExec(t, f.src, "INSERT INTO blobs VALUES ("+strings.Join(values, ", ")+")")
+		}
+	}
+	logRows := func(t *testing.T, f fixture) int64 {
+		t.Helper()
+		id := scalar(t, f.dst, "SELECT id FROM archiver_job WHERE job_name = 'archive_blobs'")
+		return scalar(t, f.dst, fmt.Sprintf("SELECT COUNT(*) FROM archiver_job_log_%d", id))
+	}
+
+	t.Run("two rows in one INSERT", func(t *testing.T) {
+		f := newFixtureOn(t, "TEST_DEST", "pk32two", blobJobs)
+		mustExec(t, f.src, ddl)
+		mustExec(t, f.dst, ddl)
+		seed(t, f, 'a')
+		if out, err := execute(t, "archive", "-c", f.config, "--job", "archive_blobs"); err != nil {
+			t.Fatalf("archive of two rows at batch_size 2: %v\n%s", err, out)
+		}
+		if src, dst := scalar(t, f.src, "SELECT COUNT(*) FROM blobs"), scalar(t, f.dst, "SELECT COUNT(*) FROM blobs"); src != 0 || dst != 2 {
+			t.Errorf("source/destination blobs = %d/%d, want 0/2", src, dst)
+		}
+		if got := scalar(t, f.dst, "SELECT SUM("+strings.Join(lengths, " + ")+") FROM blobs"); got != 2*124*259 {
+			t.Errorf("destination BLOB bytes = %d, want %d", got, 2*124*259)
+		}
+		if got := logRows(t, f); got != 2 {
+			t.Errorf("log rows = %d, want the 2 roots", got)
+		}
+	})
+
+	t.Run("one row alone", func(t *testing.T) {
+		f := newFixtureOn(t, "TEST_DEST", "pk32one", blobJobs)
+		setConfig(t, f, "processing:\n  batch_size: 2\n  batch_delete_size: 2\n", "processing:\n  batch_size: 1\n  batch_delete_size: 1\n")
+		mustExec(t, f.src, ddl)
+		mustExec(t, f.dst, ddl)
+		seed(t, f, 'k')
+		out, err := execute(t, "archive", "-c", f.config, "--job", "archive_blobs")
+		var pe *engine.PacketError
+		if !errors.As(err, &pe) {
+			t.Fatalf("archive of one row at batch_size 1: err = %v, want a PacketError\n%s", err, out)
+		}
+		if pe.Table != "blobs" || pe.Column != "" {
+			t.Errorf("PacketError = %+v, want the table blobs, no column", *pe)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "then reconnect and rerun") || strings.Contains(msg, "batch_size") {
+			t.Errorf("error %q: want the packet remedy, reconnect and rerun, and no batch_size", msg)
+		}
+		if !strings.HasPrefix(msg, "engine: batch 1: ") || strings.Count(msg, "engine: ") != 1 {
+			t.Errorf("error %q: want one engine prefix, the batch's", msg)
+		}
+		if src, dst := scalar(t, f.src, "SELECT COUNT(*) FROM blobs"), scalar(t, f.dst, "SELECT COUNT(*) FROM blobs"); src != 2 || dst != 0 {
+			t.Errorf("source/destination blobs = %d/%d, want 2/0", src, dst)
+		}
+		if got := logRows(t, f); got != 0 {
+			t.Errorf("log rows = %d, want none", got)
+		}
+	})
 }

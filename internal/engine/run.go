@@ -33,7 +33,10 @@ type run struct {
 	// group is what preflight read about Group Replication at the start: the sides' size limits and
 	// the source's membership, for the message of a commit that the group refused (GRT-1).
 	group preflight.Group
-	job   *tracking.Job
+	// dstPacket is the destination's max_allowed_packet as preflight read it, the baseline the copy
+	// sizes its INSERTs under with the writer's own (L2); 0 when preflight's policy was skipped.
+	dstPacket uint64
+	job       *tracking.Job
 	// locks are the run's lock sets; every commit checks them (spec §4 step 4). Explain's
 	// run has none and never commits.
 	locks *locks
@@ -77,7 +80,7 @@ func capsOf(res *preflight.Result) caps {
 func newRun(ctx context.Context, cfg Config, res *preflight.Result, job *tracking.Job, sourceDatabase string) (*run, error) {
 	r := &run{
 		cfg: cfg, log: cfg.Logger, typ: cfg.Spec.Type, tree: jobspec.NewTree(cfg.Spec),
-		keys: res.Keys, caps: capsOf(res), group: res.Group, job: job,
+		keys: res.Keys, caps: capsOf(res), group: res.Group, dstPacket: res.DestinationMaxAllowedPacket, job: job,
 		report: &Report{Copied: map[string]int64{}, Deleted: map[string]int64{}, Conversions: map[string]map[uint16]uint64{},
 			Verified: map[string]int64{}},
 		tune: cfg.Tuning, size: cfg.Processing.BatchSize, progress: cfg.Tracker,

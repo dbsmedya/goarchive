@@ -807,7 +807,16 @@ server has the mode on both sides, so the key check refuses `TestMySQLAPlainPair
 unchanged. On `sql_mode_pad_char`, `TestMySQLPadCharPayloadControl`
 passes too: a job with integer keys and a `CHAR` payload is not refused. `TestMatrixPadCharRowsDeclared`
 (`tests/harness`) ties each witness to its row, as `TestMatrixPacketRowDeclared` ties
-`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row.
+`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row, and
+`TestMatrixInlinePacketRowDeclared` ties `TestMySQLArchiveInlineValuesWiderThanThePacket` to it: that test
+runs everywhere, and on that row asserts the 4 MiB destination first.
+
+One control runs outside the matrix, on a throwaway server of its own: `TestMySQLArchiveTwoRowLongDataControl`
+needs a global `max_allowed_packet` of 32768, where two rows of 259-byte `BLOB`s fit one INSERT and one row does
+not. Start a server with `--max-allowed-packet=32768`, point `TEST_DEST_*` at it (the test puts both its schemas
+there), and run `TEST_PACKET_32K=1 go test -tags=integration -count=1 ./cmd/goarchive/cmd -run
+'^TestMySQLArchiveTwoRowLongDataControl$'`. With `TEST_PACKET_32K=1` a server at another value, or a skip, fails
+it; without it, it skips ([Expected skips](#expected-skips)).
 
 | Kind | What the runner does |
 |---|---|
@@ -1101,9 +1110,9 @@ system's). The last two are *conditional* on a tool, and a Mac without `socat` p
 
 The gate's integration stage: `go test -tags=integration ./internal/... ./cmd/...` against db1 and db2
 (`tests/scripts/run-tests.sh --integration-only`). The tag compiles the unit tests too, so every SKIP
-of *make check on a Mac* prints here as well, and with them these. Each of the nine below needs a server
+of *make check on a Mac* prints here as well, and with them these. Each of the ten below needs a server
 setting the estate does not have, and **runs on its row** of the environment matrix (a row sets that
-setting on a throwaway pair).
+setting on a throwaway pair), or, for the 32 KiB control, in its own named run on a throwaway server.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1115,6 +1124,7 @@ setting on a throwaway pair).
 | `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
 | `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
 | `TestMySQLMaxExecutionTimeMatrixDefault` | `TEST_MATRIX_ROW` is not `max_execution_time_1000`: it needs both servers' global `max_execution_time` at 1000 | row `max_execution_time_1000`, where a skip is a failure |
+| `TestMySQLArchiveTwoRowLongDataControl` | `TEST_PACKET_32K` is not `1`: it needs a server whose global `max_allowed_packet` is 32768 | its named run on a throwaway server (`TEST_PACKET_32K=1`), where a skip is a failure |
 
 The tests below need a Group Replication member as `TEST_SOURCE`. On this estate (db1 is a plain
 server), on every GitHub row and on every plain *Gate verify* image they skip, one line per test; they run on
@@ -1135,10 +1145,10 @@ The same stage with `TOPOLOGY=group` (`tests/scripts/run-tests.sh --integration-
 against gr1 as the source, gr-dest as the destination and gr-replica as the replica
 ([The group estate](#the-group-estate)); *Gate verify*'s `integration-group` job runs it on one image per
 series. **None of the group-only tests above skips here**: every one of them runs. What prints is the plain
-estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the nine rows below, thirteen in all
-(measured before PAD-1's two row witnesses and MXE-1's at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`; the first pass of M11
-printed the same ten on 8.0.46, 8.4.13 and 9.7.4). Each of the nine needs a server setting no estate has, and runs on its row of the
-environment matrix.
+estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the ten rows below, fourteen in all
+(measured before PAD-1's two row witnesses, MXE-1's and L2's 32 KiB control at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`;
+the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and 9.7.4). Each of the ten needs a server setting no estate has, and
+runs on its row of the environment matrix, or, for the 32 KiB control, in its own named run.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1150,6 +1160,7 @@ environment matrix.
 | `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
 | `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
 | `TestMySQLMaxExecutionTimeMatrixDefault` | `TEST_MATRIX_ROW` is not `max_execution_time_1000`: it needs both servers' global `max_execution_time` at 1000 | row `max_execution_time_1000`, where a skip is a failure |
+| `TestMySQLArchiveTwoRowLongDataControl` | `TEST_PACKET_32K` is not `1`: it needs a server whose global `max_allowed_packet` is 32768 | its named run on a throwaway server (`TEST_PACKET_32K=1`), where a skip is a failure |
 
 ### The L1 to L5 containers
 
@@ -1253,6 +1264,7 @@ skip.
 | `TEST_DEST_DB` | sakila_archive | Destination database name |
 | `TEST_REPLICA_HOST` | 127.0.0.1 | Replica MySQL host (replication-lag tests) |
 | `TEST_REPLICA_PORT` | 3308 | Replica MySQL port |
+| `TEST_PACKET_32K` | (unset) | `1` runs `TestMySQLArchiveTwoRowLongDataControl` against `TEST_DEST_*`, a throwaway server at `max_allowed_packet` 32768 ([Environment matrix](#environment-matrix)); unset, it skips |
 | `TEST_MATRIX_ROW` | (unset) | The environment-matrix row the suites run under; `run-matrix.sh` sets it for each row. A test tied to one row reads it, so on that row it fails instead of skipping when the row's setup did not apply |
 | `REPL_USER` | repl | Replication account created on db1 and used by db3 |
 | `REPL_PASSWORD` | (from .env) | Its password. Injected into SQL as a single-quoted literal, so a value containing a single quote is **rejected**, not escaped. |
