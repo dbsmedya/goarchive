@@ -460,9 +460,9 @@ func (c *Config) validateSafety() ValidationErrors {
 func validateLoggingConfig(lc LoggingConfig, prefix string) ValidationErrors {
 	var errors ValidationErrors
 
-	// An empty value is accepted: in the global block an empty level means info and an empty format
-	// text (an omitted key keeps the default, json); in a job's block an empty value means the global
-	// block's. Only a non-empty one is judged, by the rule the --log-level and --log-format flags share.
+	// An empty level, format or output is accepted and means the key is left out: in the global block
+	// the default (Normalize fills it: info, json, stdout), in a job's block the global block's value.
+	// Only a non-empty one is judged, by the rule the --log-level and --log-format flags share.
 	if lc.Level != "" && ValidateLogLevel(lc.Level) != nil {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".level",
