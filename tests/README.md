@@ -789,6 +789,21 @@ included. A panic, a timeout, a build failure, a test or package that started an
 finished, or a `go test` exit status that disagrees with its output (a killed run) fails any
 row. The judge (`envmatrix/judge`) decides each row from `go test -json`.
 
+A refusal row proves little by itself: the judge accepts one with no failing test, and a failing
+test that prints the row's code. So a row that a check depends on has a witness, a test that skips
+everywhere but its row, fails there when the row's setup did not apply, and must pass there; its
+failures do not print the code. `TestMySQLPadCharRowBothOn` is `sql_mode_pad_char`'s
+(`PAD_CHAR_TO_FULL_LENGTH` on both servers, `refuse:PAD_CHAR_KEY_CHECK`) and
+`TestMySQLPadCharRowDestinationOnly` is `sql_mode_pad_char_dst`'s (on the destination only,
+`refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK`: a pair made of two schemas of the destination
+server has the mode on both sides, so the key check refuses `TestMySQLAPlainPairGetsNoGroupBlock`'s
+`CHAR`-keyed job there, and any other test that cites it on that row is a defect); each witness runs
+`validate` and an archive of a `CHAR`-keyed job and finds its own row's one code and both servers
+unchanged. On `sql_mode_pad_char`, `TestMySQLPadCharPayloadControl`
+passes too: a job with integer keys and a `CHAR` payload is not refused. `TestMatrixPadCharRowsDeclared`
+(`tests/harness`) ties each witness to its row, as `TestMatrixPacketRowDeclared` ties
+`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row.
+
 | Kind | What the runner does |
 |---|---|
 | `dynamic` | Takes a snapshot of the globals on a long-lived source/destination pair of `MX_IMAGE`, applies the row's `SET GLOBAL` to both servers (to the destination only when the setup starts with `dst:`), runs the suites, then restores the snapshot and compares it |

@@ -19,6 +19,7 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
   - [A row left unconverted](#a-row-left-unconverted)
   - [The upgrade is one way](#the-upgrade-is-one-way)
 - [Configuration and flag changes](#configuration-and-flag-changes)
+- [`PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran](#pad_char_to_full_length-jobs-refused-that-30-ran)
 
 ---
 
@@ -179,3 +180,35 @@ item is not a refusal: a value 3.1 accepts as 3.0 did but reads differently.
   or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
   refused it only when a run started (exit 1). `0` still means the default
   ([`max_connections`](README_CONFIGURATION.md#source--destination)).
+
+---
+
+## `PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran
+
+With `PAD_CHAR_TO_FULL_LENGTH` in a session's `sql_mode`, MySQL returns a `CHAR` value padded with spaces to the
+column's width, and GoArchive binds the bytes it reads back as keys. 3.1 refuses two kinds of job that 3.0 and the
+earlier 3.1 alphas ran, for every job type and under
+`--skip-dangerously-validate-preflight-allow-experimental` too:
+
+- **A pair whose data connections differ**, the mode on one server and not the other
+  ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)), whatever the job's columns,
+  so a job that 3.0 ran to the end on such a pair, a purge with integer keys for one, is refused now too. (Under
+  `sha256` verification, the default, an archive or copy-only that copied a `CHAR` value on such a pair failed in 3.0
+  at its verification.) A connection a run opens later is refused too when its setting differs from the earlier
+  connections to its server.
+- **A job that addresses rows by a `CHAR` column with the mode on both servers**
+  ([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check)): a `CHAR` column of a primary key or of a relation,
+  on the source, and for archive and copy-only the destination's columns of those names and its own primary key.
+
+**What 3.0 and the earlier 3.1 alphas could lose without an error**, on a pair with the mode on both servers: with a `CHAR(8)` parent key, a
+`CHAR(12)` child `foreign_key` and a NO PAD collation (`utf8mb4_0900_ai_ci`), an archive found no children, and the
+parent's delete let an `ON DELETE CASCADE` remove them uncopied; with a `VARCHAR` parent key and a `CHAR` child
+`foreign_key`, the children were left on the source; and a root whose `CHAR` key sorts below the padded key before
+it (measured: `'a'` followed by a tab, after `'a'`) was skipped, in an archive and a purge alike. Each run
+reported success. If such a job ran, compare its archive with an independent copy of the source from before the run:
+the log records roots, not how many children each had.
+
+Turning the mode off for both data connections lets such a job run, but changes which rows a `where` over `CHAR`
+columns selects, and a job with unfinished work resumes under the new setting: first read
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work),
+which says how to reconcile the logged roots and what to review before a destructive job resumes.

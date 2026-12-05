@@ -121,7 +121,9 @@ CREATE TABLE IF NOT EXISTS archiver_job_log_42 (
 
 Each comment names the root column, for people; GoArchive never reads it. The table must stay
 InnoDB, with `PRIMARY KEY (k1…kN)` and the two `ga_` columns as created: a log whose shape
-changed is refused at startup. Only roots are logged, never child rows.
+changed is refused at startup. Only roots are logged, never child rows. A logged key reads back as
+the current session returns it, so a `CHAR` key reads differently once `PAD_CHAR_TO_FULL_LENGTH` is
+changed: [Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work).
 
 ### `ga_status` values
 
