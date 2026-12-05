@@ -3,7 +3,11 @@
 // codes, so a witness that fails prints what it saw through Redact.
 package witness
 
-// Redact returns text with no refusal code the judge reads.
+import "strings"
+
+// Redact returns text with no refusal code the judge reads. Every code a row expects ends in _CHECK, and the judge
+// finds a code by its exact bytes, so Redact writes each _CHECK as _check: PAD_CHAR_KEY_check still names the check to
+// a reader.
 func Redact(text string) string {
-	return text
+	return strings.ReplaceAll(text, "_CHECK", "_check")
 }
