@@ -1081,7 +1081,7 @@ system's). The last two are *conditional* on a tool, and a Mac without `socat` p
 
 The gate's integration stage: `go test -tags=integration ./internal/... ./cmd/...` against db1 and db2
 (`tests/scripts/run-tests.sh --integration-only`). The tag compiles the unit tests too, so every SKIP
-of *make check on a Mac* prints here as well, and with them these. Each of the six below needs a server
+of *make check on a Mac* prints here as well, and with them these. Each of the eight below needs a server
 setting the estate does not have, and **runs on its row** of the environment matrix (a row sets that
 setting on a throwaway pair).
 
@@ -1092,6 +1092,8 @@ setting on a throwaway pair).
 | `TestMySQLWaitTimeout` (its side A subtest) | `@@GLOBAL.wait_timeout` is not below the 30 s keep-alive | row `wait_timeout_10` |
 | `TestMySQLInitConnectCharset/text`, `TestMySQLInitConnectCharset/key` | the account's session is already `utf8mb4`; the pair needs a narrowed one | row `init_connect_set_names` |
 | `TestMySQLArchiveValueLargerThanThePacket` | the estate's two servers have the same `max_allowed_packet`, so no value exceeds the destination's and fits the source's | row `max_allowed_packet_dst_4m`, where a skip is a failure |
+| `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
+| `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
 
 The tests below need a Group Replication member as `TEST_SOURCE`. On this estate (db1 is a plain
 server), on every GitHub row and on every plain *Gate verify* image they skip, one line per test; they run on
@@ -1112,9 +1114,9 @@ The same stage with `TOPOLOGY=group` (`tests/scripts/run-tests.sh --integration-
 against gr1 as the source, gr-dest as the destination and gr-replica as the replica
 ([The group estate](#the-group-estate)); *Gate verify*'s `integration-group` job runs it on one image per
 series. **None of the group-only tests above skips here**: every one of them runs. What prints is the plain
-estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the six rows below, ten in all
-(measured at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`; the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and
-9.7.4). Each of the six needs a server setting no estate has, and runs on its row of the environment matrix.
+estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the eight rows below, twelve in all
+(measured before PAD-1's two row witnesses at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`; the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and
+9.7.4). Each of the eight needs a server setting no estate has, and runs on its row of the environment matrix.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1123,6 +1125,8 @@ estate's SKIP lines less those group-only tests: the four of *make check on a Ma
 | `TestMySQLWaitTimeout` (its side A subtest) | `@@GLOBAL.wait_timeout` is not below the 30 s keep-alive | row `wait_timeout_10` |
 | `TestMySQLInitConnectCharset/text`, `TestMySQLInitConnectCharset/key` | the account's session is already `utf8mb4`; the pair needs a narrowed one | row `init_connect_set_names` |
 | `TestMySQLArchiveValueLargerThanThePacket` | the estate's two servers have the same `max_allowed_packet`, so no value exceeds the destination's and fits the source's | row `max_allowed_packet_dst_4m`, where a skip is a failure |
+| `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
+| `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
 
 ### The L1 to L5 containers
 

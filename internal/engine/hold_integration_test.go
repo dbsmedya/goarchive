@@ -109,7 +109,8 @@ func (g *killingGate) sessions(ctx context.Context, holder int64) ([]int64, erro
 
 // The old orders are counted by the job's where, not by id: under PAD_CHAR_TO_FULL_LENGTH the
 // CHAR(36) id 'new' reads back padded, and a NO PAD collation then counts it as old (release
-// verify 38791273276, row sql_mode_pad_char).
+// verify 38791273276, row sql_mode_pad_char). The count is right in either mode; with the mode
+// on both servers this CHAR-key job is now refused (PAD_CHAR_KEY_CHECK, PAD-1).
 
 // TestMySQLLongHold (LAG-1 §3.1, §5 test 1): a hold that outlives the source sessions no
 // longer fails the run. Each gate site's first wait kills the run's idle source sessions:

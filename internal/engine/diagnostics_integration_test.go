@@ -20,10 +20,10 @@ import (
 // nonStrict replaces e's destination pool with one whose sessions run without the strict
 // modes, so a conversion is a warning on the INSERT instead of an error. params are
 // server globals the test emulates. A session at max_error_count 0 comes from rawDest, as
-// goarchive's pool would raise it.
+// goarchive's pool would raise it. Either pool keeps the destination's own PAD bit (PAD-1).
 func (e env) nonStrict(t *testing.T, params map[string]string) env {
 	t.Helper()
-	p := map[string]string{"sql_mode": "''"}
+	p := map[string]string{"sql_mode": withOwnPad(t, e.dst, "''")}
 	for k, v := range params {
 		p[k] = v
 	}
