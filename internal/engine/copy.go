@@ -72,7 +72,7 @@ func (r *run) copy(ctx context.Context, src queryer, t *tree, st tracking.Status
 			r.progress.at("copy", n.Table)
 			rows, err := r.read(ctx, src, n.Table, chunk)
 			if err != nil {
-				return err
+				return onSource(err)
 			}
 			if err := r.insert(ctx, tx, session, n.Table, rows, accepted); err != nil {
 				return err

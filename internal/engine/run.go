@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/dbsmedya/goarchive/v3/internal/database"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/key"
 	"github.com/dbsmedya/goarchive/v3/internal/logger"
@@ -280,22 +281,30 @@ func (r *run) fetch(ctx context.Context, q reader, last key.Key, size int) ([]ke
 	args = append(args, size)
 	rows, err := q.QueryContext(ctx, fetchSQL(r.root, r.cfg.Spec.Where, last != nil), args...)
 	if err != nil {
-		return nil, fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err)
+		return nil, onSource(fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err))
 	}
 	defer func() { _ = rows.Close() }()
 	var out []key.Key
 	for rows.Next() {
 		k, err := r.root.Scan(rows)
 		if err != nil {
-			return nil, fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err)
+			return nil, onSource(fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err))
 		}
 		out = append(out, k)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err)
+		return nil, onSource(fmt.Errorf("engine: root fetch on %s: %w", r.root.Table, err))
 	}
 	return out, nil
 }
+
+// onSource and onDestination mark MySQL error 3024 from a read with the endpoint whose pool ran
+// it (MXE-1), where the read returns, for the command's diagnostic; the error's text is unchanged.
+// A read they do not mark reaches the diagnostic without an endpoint, which then names both
+// configured values.
+func onSource(err error) error { return database.OnEndpoint(database.EndpointSource, err) }
+
+func onDestination(err error) error { return database.OnEndpoint(database.EndpointDestination, err) }
 
 // batch runs the job type's phases over one batch of root keys (spec §7.1). Its source reads
 // run on one session that readBatch releases before the first gate wait; each delete chunk

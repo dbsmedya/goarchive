@@ -74,7 +74,7 @@ func envConfig(prefix string) (config.DatabaseConfig, error) {
 // acquire takes the replica lock on its own session and returns the function that gives it back,
 // which may be called more than once. It waits at most wait for another holder.
 func acquire(ctx context.Context, cfg config.DatabaseConfig, wait time.Duration) (func(), error) {
-	db, err := database.OpenPool(ctx, &cfg, true)
+	db, err := database.OpenPool(ctx, &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		return nil, fmt.Errorf("open the lock's session on %s:%d: %w", cfg.Host, cfg.Port, err)
 	}
@@ -183,7 +183,7 @@ func LockReplica(t testing.TB) {
 // passed, and returns an error naming what still differs.
 func checkReplica(cfg config.DatabaseConfig) error {
 	ctx := context.Background()
-	db, err := database.OpenPool(ctx, &cfg, true)
+	db, err := database.OpenPool(ctx, &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		return fmt.Errorf("read the replica's state on %s:%d: %w", cfg.Host, cfg.Port, err)
 	}
@@ -376,7 +376,7 @@ func readGroup(ctx context.Context) ([]string, error) {
 			}
 			continue
 		}
-		db, err := database.OpenPool(ctx, &cfg, true, eventual)
+		db, err := database.OpenPool(ctx, &cfg, database.EndpointUnknown, true, eventual)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.name, err)
 		}

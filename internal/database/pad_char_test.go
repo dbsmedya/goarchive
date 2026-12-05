@@ -379,7 +379,7 @@ func TestPadCharPoolsAreIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replica, err := poolConnector(mc, "127.0.0.1:3308", false)
+	replica, err := poolConnector(mc, "127.0.0.1:3308", EndpointReplica, false)
 	if err != nil {
 		t.Fatal(err)
 	}

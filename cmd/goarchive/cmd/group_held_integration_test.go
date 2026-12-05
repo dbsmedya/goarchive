@@ -43,7 +43,7 @@ func openMember(t *testing.T, prefix, schema string, eventual bool) *sql.DB {
 	}
 	s := serverFor(t, prefix)
 	cfg := config.DatabaseConfig{Host: s.host, Port: s.port, User: s.user, Password: s.pass, Database: schema, TLS: "disable"}
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}

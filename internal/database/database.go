@@ -90,13 +90,13 @@ func (m *Manager) Connect(ctx context.Context) error {
 	}
 
 	// Connect to source database
-	m.Source, err = m.connectWithRetry(ctx, "source", &m.config.Source, true)
+	m.Source, err = m.connectWithRetry(ctx, "source", EndpointSource, &m.config.Source, true)
 	if err != nil {
 		return fmt.Errorf("failed to connect to source database: %w", err)
 	}
 
 	// Connect to destination database
-	m.Destination, err = m.connectWithRetry(ctx, "destination", &m.config.Destination, true)
+	m.Destination, err = m.connectWithRetry(ctx, "destination", EndpointDestination, &m.config.Destination, true)
 	if err != nil {
 		_ = m.Source.Close() // Ignore error during cleanup of failed connection
 		m.Source = nil
@@ -122,7 +122,7 @@ func (m *Manager) Connect(ctx context.Context) error {
 		for _, s := range m.config.Replication.Servers {
 			addr := s.Addr()
 
-			replica, replicaErr := m.connectWithRetry(ctx, "replica "+addr, replicaDatabaseConfig(s), false)
+			replica, replicaErr := m.connectWithRetry(ctx, "replica "+addr, EndpointReplica, replicaDatabaseConfig(s), false)
 			if replicaErr != nil {
 				// Ignore errors during cleanup of a failed connection set.
 				for _, opened := range m.Replicas {
@@ -144,13 +144,14 @@ func (m *Manager) Connect(ctx context.Context) error {
 }
 
 // connectWithRetry opens a pool through OpenPool (m.open in tests), retrying with
-// exponential backoff only a failure OpenPool marks retryable. readsWarnings is true for the
-// source and destination pools, whose statements read warnings (warningsConnector).
-func (m *Manager) connectWithRetry(ctx context.Context, name string, cfg *config.DatabaseConfig, readsWarnings bool) (*sql.DB, error) {
+// exponential backoff only a failure OpenPool marks retryable. endpoint is the pool's role,
+// which marks a connection that MySQL's error 3024 ends while it opens (MXE-1). readsWarnings is
+// true for the source and destination pools, whose statements read warnings (warningsConnector).
+func (m *Manager) connectWithRetry(ctx context.Context, name string, endpoint Endpoint, cfg *config.DatabaseConfig, readsWarnings bool) (*sql.DB, error) {
 	open := m.open
 	if open == nil {
 		open = func(ctx context.Context, cfg *config.DatabaseConfig, readsWarnings bool) (*sql.DB, error) {
-			return OpenPool(ctx, cfg, readsWarnings)
+			return OpenPool(ctx, cfg, endpoint, readsWarnings)
 		}
 	}
 	backoff := m.backoff
@@ -197,13 +198,15 @@ func (e *retryableError) Unwrap() error { return e.err }
 // replica pools: BuildDSN's settings, the per-connection checks when readsWarnings, Manager's
 // pool limits, then a ping, the UTC probe and the AUTO_INCREMENT zero assertion. It does not
 // retry. A failure closes the pool, and the error carries no prefix of its own. globals emulate
-// server globals under the pins (Global); Manager passes none.
-func OpenPool(ctx context.Context, cfg *config.DatabaseConfig, readsWarnings bool, globals ...Global) (*sql.DB, error) {
+// server globals under the pins (Global); Manager passes none. endpoint is the pool's role, which
+// marks a connection that MySQL's error 3024 ends while it opens (MXE-1): Manager passes its
+// pool's, and a caller that opens a pool of no role passes EndpointUnknown.
+func OpenPool(ctx context.Context, cfg *config.DatabaseConfig, endpoint Endpoint, readsWarnings bool, globals ...Global) (*sql.DB, error) {
 	mc, err := dsnConfig(cfg, globals)
 	if err != nil {
 		return nil, err
 	}
-	connector, err := poolConnector(mc, net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), readsWarnings)
+	connector, err := poolConnector(mc, net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), endpoint, readsWarnings)
 	if err != nil {
 		return nil, &retryableError{err}
 	}
@@ -338,13 +341,21 @@ func BuildDSN(cfg *config.DatabaseConfig) string {
 	// verification each read at most 20 rows, so a wide table lost its last columns and an
 	// order left every line past the 20th behind, while the run reported success. 2^64-1 is
 	// the server's maximum, no limit; DEFAULT would mean the global value.
+	// MXE-1: a server's global max_execution_time is every new session's SELECT budget, and a
+	// root fetch, a discovery, a copy read or a verification read that ran longer failed the run
+	// with error 3024. Each endpoint's session takes the file's value instead: 0, no limit, unless
+	// the file sets source.max_execution_time or destination.max_execution_time. A replica pool's
+	// configuration never carries one (replicaDatabaseConfig), so a gate monitor is pinned at 0.
+	// The driver's own SELECT @@max_allowed_packet runs before this SET and still has the
+	// server's budget.
 	dsnCfg.Params = map[string]string{
-		"sql_select_limit": "18446744073709551615",
-		"sql_notes":        "1",
-		"time_zone":        "'+00:00'",
-		"sql_mode":         autoZeroMode("@@SESSION.sql_mode"),
-		"autocommit":       "1",
-		"wait_timeout":     waitTimeoutExpression,
+		"sql_select_limit":   "18446744073709551615",
+		"sql_notes":          "1",
+		"time_zone":          "'+00:00'",
+		"sql_mode":           autoZeroMode("@@SESSION.sql_mode"),
+		"autocommit":         "1",
+		"wait_timeout":       waitTimeoutExpression,
+		"max_execution_time": strconv.FormatInt(cfg.MaxExecutionTime, 10),
 	}
 
 	switch cfg.TLS {

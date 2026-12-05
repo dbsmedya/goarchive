@@ -62,19 +62,21 @@ func runValidate(c *cobra.Command, _ []string) error {
 	if err := checkVerificationFlag(o.verification); err != nil {
 		return usage(err)
 	}
+	// Read before anything connects, for the diagnostic of MySQL error 3024 (MXE-1).
+	times := executionTimesOf(doc)
 	ctx := context.Background()
 	mgr, err := connect(ctx, doc)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 	defer func() { _ = mgr.Close() }()
 	src, err := database.ReadServerIdentity(ctx, mgr.Source)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 	dst, err := database.ReadServerIdentity(ctx, mgr.Destination)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 
 	out := c.OutOrStdout()
@@ -109,7 +111,7 @@ func runValidate(c *cobra.Command, _ []string) error {
 		})
 		syncLogger(log)
 		if err != nil {
-			printFailure(out, err)
+			printFailure(out, withExecutionTimes(err, times))
 			failed = append(failed, name)
 			continue
 		}
@@ -138,7 +140,8 @@ func printControlLine(w io.Writer, doc *jobspec.Document, spec *jobspec.Spec, na
 }
 
 // printFailure is validate's line for a job that failed, printed before the aggregate error drops the
-// job's cause (the named stop for MySQL error 3781, the error's own text otherwise).
+// job's cause (failureText: the named stop for MySQL error 3781 or 3797, the configured budget after error
+// 3024, the error's own text otherwise).
 func printFailure(out io.Writer, err error) {
 	_, _ = fmt.Fprintf(out, "   FAILED: %s\n\n", failureText(err))
 }

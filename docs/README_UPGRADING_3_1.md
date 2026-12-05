@@ -164,8 +164,9 @@ release belong to that release, so run that release, and do not drop them.
 
 Three inputs are refused by 3.1 earlier or more strictly than by 3.0: two that 3.0 accepted without
 honouring them, and a pool that 3.0 refused only when a run started. Each can stop a file or a
-command line that 3.0 let through, and each refusal names the setting and the way out. One more
-item is not a refusal: a value 3.1 accepts as 3.0 did but reads differently.
+command line that 3.0 let through, and each refusal names the setting and the way out. Two more
+items are not refusals: a value 3.1 accepts as 3.0 did but reads differently, and a server global 3.1
+no longer inherits.
 
 - **A non-empty `source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
   the tracking tables live on the destination server. Remove it, and set
@@ -181,6 +182,12 @@ item is not a refusal: a value 3.1 accepts as 3.0 did but reads differently.
   or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
   refused it only when a run started (exit 1). `0` still means the default
   ([`max_connections`](README_CONFIGURATION.md#source--destination)).
+- **A server's global `max_execution_time`** no longer reaches GoArchive's source and destination
+  sessions. 3.0 inherited it, so a global SELECT budget could end a long discovery, copy or
+  verification read with MySQL error 3024. 3.1 sets every source and destination session to its
+  endpoint's [`max_execution_time`](README_CONFIGURATION.md#source--destination), which is `0`, no
+  limit, in a file that does not set it. To keep a budget, set `source.max_execution_time` or
+  `destination.max_execution_time`, in milliseconds.
 
 ---
 

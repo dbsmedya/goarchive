@@ -228,13 +228,14 @@ func (c *modelConnector) Driver() driver.Driver { return nil }
 
 // dataConnector is the connector poolConnector builds for a source or destination pool at addr, with its driver
 // connector replaced by inner: the per-connection checks, and whatever the pool keeps for them, exactly as production
-// makes them, over a model server.
+// makes them, over a model server. inner replaces the opening connector too, which marks only a real driver's
+// error 3024 (MXE-1), so the pool's role is EndpointUnknown.
 func dataConnector(inner driver.Connector, addr string) warningsConnector {
 	mc, err := dsnConfig(&config.DatabaseConfig{Host: "127.0.0.1", Port: 3306, User: "u", Database: "d"}, nil)
 	if err != nil {
 		panic(err)
 	}
-	c, err := poolConnector(mc, addr, true)
+	c, err := poolConnector(mc, addr, EndpointUnknown, true)
 	if err != nil {
 		panic(err)
 	}

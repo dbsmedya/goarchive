@@ -35,7 +35,7 @@ func sourceConn(t *testing.T) *sql.Conn {
 	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, Database: db, TLS: "disable"}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	sqlDB, err := database.OpenPool(t.Context(), &cfg, true)
+	sqlDB, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}

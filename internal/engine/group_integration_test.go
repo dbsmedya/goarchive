@@ -62,7 +62,7 @@ func openAccount(t *testing.T, prefix, schema, user, pass string) *sql.DB {
 	t.Helper()
 	port, _ := strconv.Atoi(os.Getenv(prefix + "_PORT"))
 	cfg := config.DatabaseConfig{Host: os.Getenv(prefix + "_HOST"), Port: port, User: user, Password: pass, Database: schema, TLS: "disable"}
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}

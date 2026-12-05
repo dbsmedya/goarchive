@@ -11,6 +11,7 @@ source:
   tls: skip-verify  # disable, preferred, skip-verify, required
   max_connections: 10
   max_idle_connections: 5
+  max_execution_time: 0   # milliseconds a SELECT may run here; 0 = no limit, whatever the server's global
 
 # Destination database (archive storage)
 destination:
@@ -22,6 +23,7 @@ destination:
   tls: skip-verify  # disable, preferred, skip-verify, required
   max_connections: 10
   max_idle_connections: 5
+  max_execution_time: 0   # the same for the destination's sessions, set on its own
   # job_schema: goarchive   # optional; defaults to `database` above. Use this
   #                         # to isolate GoArchive tracking tables in their own
   #                         # schema. A DBA must CREATE DATABASE and grant:

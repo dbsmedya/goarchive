@@ -275,7 +275,7 @@ func TestPoolConnectorWrapsOnlyWarningReaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, reads := range []bool{true, false} {
-		c, err := poolConnector(mc, "127.0.0.1:3307", reads)
+		c, err := poolConnector(mc, "127.0.0.1:3307", EndpointSource, reads)
 		if err != nil {
 			t.Fatal(err)
 		}

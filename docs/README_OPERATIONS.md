@@ -467,6 +467,37 @@ the next run's [recovery](#crash-recovery) finishes the batch once the setting o
 The two lock sessions, which the run holds throughout, keep the value they started with; a
 delete chunk takes a pool session like any other.
 
+### `max_execution_time` during a run
+
+Every source and destination session takes its endpoint's
+[`max_execution_time`](README_CONFIGURATION.md#source--destination), `0` (no limit) unless the file sets one; the
+two lock sessions take it too. The replication gate's monitor sessions and the session that waits for the tracking
+schema's creation lock run at `0` whatever the file sets. Only session values change, and setting a session's own
+`max_execution_time` needs no privilege beyond the [documented grants](README_PERMISSIONS.md). The driver's first
+read on a new connection, `SELECT @@max_allowed_packet`, runs before the value is set, under the server's global
+([What a new connection sends](#what-a-new-connection-sends)).
+
+#### A read that runs out of time
+
+With a budget set, MySQL ends a read-only SELECT that runs longer with error 3024 (HY000), and the command stops with
+exit code 1. The error keeps MySQL's text, names the read it ended (`engine: root fetch on r`, for example), and adds
+the budget the file configured for the server that ran it once, for example
+`(configured source.max_execution_time=1000 ms)`. An error that did not record its server names both values, source
+first; a gate monitor's names its fixed `0`; a connection that failed while it opened adds that the driver's first read
+runs under the server's global. The command's diagnostic, a run's closing
+log entry (the statement's own error stays in the entry's `cause` field) and `validate`'s `FAILED:` line for the job
+show the same text.
+
+A read that fails is evidence of nothing, so nothing is deleted on it. A copy or verification read that fails rolls
+back the batch's open copy transaction. Earlier batches and delete chunks stay committed and are counted in the run's
+report, and the next run's [recovery](#crash-recovery) finishes the roots the log holds. The same read runs out of
+time again at the same budget: before you lower a budget, run `dry-run` and read its plans. Its exact count is a
+SELECT too, so it can run out of time before the plans print.
+
+When a run finds its job lock or a source table lock held, it reads the holder's connection id with one more
+SELECT. If that read runs out of time, the run is refused all the same, with exit code 4, and the message says the
+lock was held, or the table in use, a moment ago, without a connection id.
+
 ### What a new connection sends
 
 Every new source and destination connection, at startup or opened later by its pool, is proved before the pool hands it
@@ -479,7 +510,10 @@ plugin sends **ten** statements (measured on Percona Server 8.4.11), four of the
 read each and touch no table of the job; to a server whose plugin is `ACTIVE`, nine, and thirteen when the session was
 `EVENTUAL` and is set to `BEFORE_ON_PRIMARY_FAILOVER` (measured on MySQL 8.4.13 before the `sql_mode` read was added,
 plus that read). Replica connections are pinned and not checked. Pools retire a connection after 10
-minutes, so a long run opens a replacement now and then and each pays the same.
+minutes, so a long run opens a replacement now and then and each pays the same. The
+[`max_execution_time`](#max_execution_time-during-a-run) pin is one more setting in the pins' one `SET`, so it adds no
+statement to these counts; the first statement, the `max_allowed_packet` read, runs before the pins, under the
+server's global `max_execution_time`.
 
 ---
 
