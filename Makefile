@@ -4,9 +4,10 @@
 # Version configuration - EDIT RELEASE_VERSION below when releasing
 # Or override per-build with: make build VERSION=1.2.3
 RELEASE_VERSION := 3.1.0-alpha.2
-# Use the exact git tag when building from a tagged release commit, otherwise
+# Use the exact git tag when building from a tagged release commit, without its
+# leading v, so a tagged build reports what a published binary reports; otherwise
 # fall back to the pinned RELEASE_VERSION above.
-VERSION := $(shell git describe --tags --exact-match 2>/dev/null || echo "$(RELEASE_VERSION)")
+VERSION := $(patsubst v%,%,$(shell git describe --tags --exact-match 2>/dev/null || echo "$(RELEASE_VERSION)"))
 
 # Git commit hash (auto-detected, or 'unknown' if not in git repo)
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
