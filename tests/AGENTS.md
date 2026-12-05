@@ -167,16 +167,16 @@ Measured by their runners, never calculated from a diff. The coordinator updates
 after the runner reports; a gate agent never edits it. Each item holds its latest measurement
 only; the earlier ones are in this file's git history.
 
-- **Integration inventory, plain estate:** locally `PASS=2606 FAIL=0 SKIP=66`, measured by the
-  gate run `20261128T163158Z-28910` on 2026-11-28, at `71ab90b`. On GitHub
+- **Integration inventory, plain estate:** locally `PASS=2783 FAIL=0 SKIP=71`, measured by the
+  gate run `20261205T215932Z-93021` on 2026-12-05, at `8395875`. On GitHub
   `PASS=2585 FAIL=0 SKIP=69` on each of the six images, measured by *Gate verify* run 44011678235
   on 2026-11-17, at `0edaf64`, an earlier inventory. A local run's counts differ from GitHub's by
   the tests that skip there (`tests/README.md` → *The full matrix runs on GitHub*). The runner counts every test the `integration` tag compiles, unit tests included, in
   the product packages (`tests/harness` is not among them). Re-measure after adding or removing
   tagged tests.
 - **Gate duration:** the whole gate must finish within 900 s (15 min), a ceiling the verdict
-  checks from `run.tsv` (step 5). The last whole local gate took 603 s, on the local inventory
-  above (run `20261128T163158Z-28910`, at `71ab90b`).
+  checks from `run.tsv` (step 5). The last whole local gate took 614 s, on the local inventory
+  above (run `20261205T215932Z-93021`, at `8395875`).
 - **The group estate's gate (GRG-1):** the gate with `TOPOLOGY=group` and `tests/.env.group`
   loaded, as the two parts `run-gate.sh --part integration` and `--part e2e`. It has its own
   inventory and times: the 900 s ceiling above is the whole plain gate's, and the group estate's
