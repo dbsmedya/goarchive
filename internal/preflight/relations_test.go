@@ -31,7 +31,14 @@ func TestPairMismatch(t *testing.T) {
 		{"int", "", "int unsigned", "", "signedness"},
 		{"decimal(10,2)", "", "decimal(30,10)", "", ""},
 		{"decimal(10,0)", "", "bigint", "", "do not pair"},
-		{"varchar(10)", ci, "char(36)", ci, ""},
+		// CHAR and VARCHAR never pair, in either direction and in every collation, a PAD SPACE one included; with a
+		// collation that differs too, the type's reason is given (CVR-1). Lengths may differ within one type.
+		{"varchar(10)", ci, "char(36)", ci, "CHAR and VARCHAR do not pair"},
+		{"char(36)", ci, "varchar(10)", ci, "CHAR and VARCHAR do not pair"},
+		{"varchar(8)", bin, "char(8)", bin, "CHAR and VARCHAR do not pair"},
+		{"varchar(8)", bin, "char(8)", ci, "CHAR and VARCHAR do not pair"},
+		{"char(8)", ci, "char(12)", ci, ""},
+		{"varchar(8)", ci, "varchar(36)", ci, ""},
 		{"varchar(36)", bin, "varchar(36)", ci, "collation differ"},
 		{"varchar(36)", "latin1 latin1_swedish_ci", "varchar(36)", ci, "charset and collation differ"},
 		{"binary(16)", "", "binary(16)", "", ""},
@@ -84,6 +91,56 @@ func TestRelationKeyCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// charVarcharReason is RELATION_KEY_CHECK's reason for a CHAR paired with a VARCHAR column (CVR-1).
+const charVarcharReason = "CHAR and VARCHAR do not pair: InnoDB compares a CHAR value with its padding and GoArchive's " +
+	"reads do not; give both columns the same type"
+
+// mixedLineNo makes the second component of line_notes' relation, line_no, a CHAR under order_lines and a VARCHAR
+// in line_notes, on both servers: the healthy tree's order_id is BIGINT UNSIGNED at both levels, so this is the job's
+// one mixed pair.
+func mixedLineNo(w *world, parentCS, childCS string) {
+	setColumns(w, "order_lines", col("line_no", "char(4)", parentCS))
+	setColumns(w, "line_notes", col("line_no", "varchar(4)", childCS))
+}
+
+// TestRelationKeyCharVarchar (CVR-1): a relation that pairs a CHAR with a VARCHAR column is refused by
+// RELATION_KEY_CHECK, naming the pair and the reason, for every job type, with and without
+// --skip-dangerously-validate-preflight-allow-experimental. Under the bypass the type's rule alone is judged: a mixed
+// pair whose collations differ too is refused by its type, and a VARCHAR pair whose collations differ passes.
+func TestRelationKeyCharVarchar(t *testing.T) {
+	const ci, bin = "utf8mb4 utf8mb4_0900_ai_ci", "utf8mb4 utf8mb4_bin"
+	const pair = "line_notes.line_no (varchar(4)) -> order_lines.line_no (char(4)): "
+	for _, typ := range []jobspec.Type{jobspec.Archive, jobspec.Purge, jobspec.CopyOnly} {
+		for _, skip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/skip=%v", typ, skip), func(t *testing.T) {
+				w := healthy(t, typ)
+				w.cfg.SkipPolicy = skip
+				mixedLineNo(w, ci, ci)
+				e := w.mustFail("RELATION_KEY_CHECK")
+				if want := []string{pair + charVarcharReason}; !slices.Equal(e.Tables, want) {
+					t.Errorf("tables = %q, want %q", e.Tables, want)
+				}
+			})
+		}
+	}
+	t.Run("under the bypass, both faults: the type's reason", func(t *testing.T) {
+		w := healthy(t, jobspec.Archive)
+		w.cfg.SkipPolicy = true
+		mixedLineNo(w, ci, bin)
+		e := w.mustFail("RELATION_KEY_CHECK")
+		if want := []string{pair + charVarcharReason}; !slices.Equal(e.Tables, want) {
+			t.Errorf("tables = %q, want %q", e.Tables, want)
+		}
+	})
+	t.Run("under the bypass, a VARCHAR pair whose collations differ passes", func(t *testing.T) {
+		w := healthy(t, jobspec.Archive)
+		w.cfg.SkipPolicy = true
+		setColumns(w, "order_lines", col("line_no", "varchar(4)", ci))
+		setColumns(w, "line_notes", col("line_no", "varchar(4)", bin))
+		w.mustPass()
+	})
 }
 
 // TestNullableForeignKeyPairs: a nullable foreign_key column is allowed (Review Focus 4).
