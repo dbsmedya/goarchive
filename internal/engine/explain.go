@@ -85,7 +85,7 @@ func Explain(ctx context.Context, cfg Config) (*Explanation, error) {
 	// The where range's size, on the connection Explain holds: a source pool of one
 	// connection must not wait for a second.
 	if err := src.QueryRowContext(ctx, rangeCountSQL(r.root, cfg.Spec.Where)).Scan(&ex.Count); err != nil {
-		return nil, fmt.Errorf("engine: dry-run count on %s: %w", r.root.Table, err)
+		return nil, onSource(fmt.Errorf("engine: dry-run count on %s: %w", r.root.Table, err))
 	}
 	roots, err := r.fetch(ctx, src, nil, cfg.Processing.BatchSize)
 	if err != nil {

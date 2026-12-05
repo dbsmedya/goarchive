@@ -108,6 +108,8 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 	if err != nil {
 		return nil, false, err
 	}
+	// Read before anything connects, for the diagnostic of MySQL error 3024 (MXE-1).
+	times := executionTimesOf(doc)
 	verification, err := verificationFor(o.verification, doc, spec)
 	if err != nil {
 		return nil, false, err
@@ -128,6 +130,8 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 	defer func() {
 		p := recover()
 		changes := runtimeChanges(ctl.end())
+		// The closing entry and Main's diagnostic both find the file's budgets on the error.
+		err = withExecutionTimes(err, times)
 		endRun(log, typ, rep, err, p, entries, changes)
 		if cerr := ctl.close(); cerr != nil {
 			log.Warnf("Control socket: %v", cerr)

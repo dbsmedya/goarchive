@@ -187,7 +187,7 @@ func (r *run) checkHeld(ctx context.Context, t *tree, gone []key.Key) error {
 		keys := t.keys[n.Table]
 		held, err := r.members(ctx, dst, r.keys[n.Table], keys, opHeld, true)
 		if err != nil {
-			return err
+			return onDestination(err)
 		}
 		if lack := without(keys, held); len(lack) > 0 {
 			missing = append(missing, MissingRows{Table: n.Table, Root: n.Parent == nil, Count: int64(len(lack)), Keys: formatKeys(lack)})
@@ -196,7 +196,7 @@ func (r *run) checkHeld(ctx context.Context, t *tree, gone []key.Key) error {
 	if len(gone) > 0 {
 		held, err := r.members(ctx, dst, r.root, gone, opHeld, true)
 		if err != nil {
-			return err
+			return onDestination(err)
 		}
 		if lost := without(gone, held); len(lost) > 0 {
 			r.log.Warnf("Recovery: %d logged roots of %s are gone from both the source and the destination: their rows exist on neither server (%s)",

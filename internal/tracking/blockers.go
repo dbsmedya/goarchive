@@ -78,7 +78,7 @@ func (s *Store) Blockers(ctx context.Context, sourceDatabase string, same SameDa
 			"WHERE LOWER(source_database) = LOWER(?) AND job_name <> ? ORDER BY job_name", s.jobTable),
 		sourceDatabase, except)
 	if err != nil {
-		return nil, fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err)
+		return nil, onDestination(fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err))
 	}
 	for rows.Next() {
 		var (
@@ -91,7 +91,7 @@ func (s *Store) Blockers(ctx context.Context, sourceDatabase string, same SameDa
 		)
 		if err := rows.Scan(&c.id, &c.b.Name, &root, &status, &c.b.SourceServerUUID, &keyColumns, &fingerprint, &seconds); err != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err)
+			return nil, onDestination(fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err))
 		}
 		if !same(c.b.SourceServerUUID) {
 			continue
@@ -118,7 +118,7 @@ func (s *Store) Blockers(ctx context.Context, sourceDatabase string, same SameDa
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err)
+		return nil, onDestination(fmt.Errorf("tracking: read the jobs on source database %q: %w", sourceDatabase, err))
 	}
 	_ = rows.Close()
 
@@ -150,7 +150,7 @@ func (s *Store) pending(ctx context.Context, id int64) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	return err == nil, err
+	return err == nil, onDestination(err)
 }
 
 // storedTables is a stored job's table set (spec §4): its root and both ends of every

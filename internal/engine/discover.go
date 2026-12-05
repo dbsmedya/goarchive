@@ -43,7 +43,7 @@ func (r *run) discoverChild(ctx context.Context, src queryer, n *jobspec.Node, p
 	for _, st := range stmts {
 		keys, err := r.queryKeys(ctx, src, r.keys[n.Table], st)
 		if err != nil {
-			return nil, err
+			return nil, onSource(err)
 		}
 		for _, k := range keys {
 			found.Add(k)

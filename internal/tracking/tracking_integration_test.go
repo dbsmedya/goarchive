@@ -59,7 +59,7 @@ func openAs(t *testing.T, schema, user, pass string) *sql.DB {
 	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, Database: schema, TLS: "disable"}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}

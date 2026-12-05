@@ -234,12 +234,13 @@ func heldStatementTimeout(err error) string {
 }
 
 // failureText is how a failed run's or job's error is printed: the named stop for error 3781 or 3797, the
-// error's own text for everything else. The exit code is the caller's and does not change.
+// error's own text for everything else, followed for error 3024 by the configured max_execution_time
+// (executionTimeout, MXE-1). The exit code is the caller's and does not change.
 func failureText(err error) string {
 	if text := heldStatementTimeout(err); text != "" {
 		return text
 	}
-	return err.Error()
+	return err.Error() + executionTimeout(err)
 }
 
 // logOutcome writes a run's last log entry: how the run ended, with the binary's version (FLD-0)
@@ -289,7 +290,8 @@ func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err er
 	}
 	switch {
 	case err != nil:
-		// The named stop for error 3781 reads as the error; the statement's own error is kept in "cause".
+		// The named stop for error 3781, or error 3024 with its configured budget, reads as the error; the
+		// statement's own error is kept in "cause".
 		fields = append(fields, "error", failureText(err))
 		if failureText(err) != err.Error() {
 			fields = append(fields, "cause", err.Error())

@@ -33,7 +33,7 @@ func poolWith(t *testing.T, maxExecutionTime int64) *sql.DB {
 	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, TLS: "disable", MaxExecutionTime: maxExecutionTime}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}

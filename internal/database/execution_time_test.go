@@ -1,12 +1,16 @@
 package database
 
 import (
+	"context"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	mysql "github.com/go-sql-driver/mysql"
 
+	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 )
 
@@ -161,4 +165,61 @@ func TestExecutionTimeConfig(t *testing.T) {
 			})
 		}
 	})
+}
+
+// refusingConnector is a driver connector whose every connection attempt fails with err.
+type refusingConnector struct{ err error }
+
+func (c refusingConnector) Connect(context.Context) (driver.Conn, error) { return nil, c.err }
+func (refusingConnector) Driver() driver.Driver                          { return nil }
+
+// TestExecutionTimeErrorMarks (MXE-1): MySQL error 3024 is marked with the endpoint whose pool ran
+// the statement, by the read that met it, and a later caller does not mark it again; a connection
+// attempt that error 3024 ends is marked as its pool's open failure, and openOn still retries it.
+// The marks leave the error's text as MySQL's; any other error passes as it is.
+func TestExecutionTimeErrorMarks(t *testing.T) {
+	timeout := &mysql.MySQLError{Number: 3024, SQLState: [5]byte{'H', 'Y', '0', '0', '0'},
+		Message: "Query execution was interrupted, maximum statement execution time exceeded"}
+	denied := &mysql.MySQLError{Number: 1045, Message: "Access denied"}
+
+	if OnEndpoint(EndpointSource, nil) != nil {
+		t.Error("OnEndpoint(nil) is not nil")
+	}
+	if got := OnEndpoint(EndpointSource, denied); got != error(denied) {
+		t.Errorf("OnEndpoint(1045) = %#v, want it unchanged", got)
+	}
+	read := fmt.Errorf("engine: root fetch on r: %w", timeout)
+	marked := OnEndpoint(EndpointSource, read)
+	if et, ok := errors.AsType[*ExecutionTimeError](marked); !ok || et.Endpoint != EndpointSource || et.Open {
+		t.Errorf("OnEndpoint(source, 3024) = %#v, want a source read's mark", marked)
+	}
+	if marked.Error() != read.Error() {
+		t.Errorf("the mark's text = %q, want %q", marked.Error(), read.Error())
+	}
+	if again := OnEndpoint(EndpointDestination, fmt.Errorf("engine: batch 1: %w", marked)); !errors.Is(again, marked) {
+		t.Errorf("a later caller marked it again: %#v", again)
+	} else if et, _ := errors.AsType[*ExecutionTimeError](again); et.Endpoint != EndpointSource {
+		t.Errorf("endpoint = %v after a later caller, want the read's source", et.Endpoint)
+	}
+
+	for _, tc := range []struct {
+		err    error
+		marked bool
+	}{{timeout, true}, {denied, false}} {
+		db, err := openOn(context.Background(), openingConnector{Connector: refusingConnector{tc.err}, endpoint: EndpointDestination},
+			&config.DatabaseConfig{})
+		if db != nil || err == nil {
+			t.Fatalf("openOn = %v, %v; want nil and an error", db, err)
+		}
+		if _, ok := errors.AsType[*retryableError](err); !ok {
+			t.Errorf("openOn(%v) = %v, want it retryable as before", tc.err, err)
+		}
+		if err.Error() != tc.err.Error() {
+			t.Errorf("openOn's text = %q, want the driver's %q", err.Error(), tc.err.Error())
+		}
+		et, ok := errors.AsType[*ExecutionTimeError](err)
+		if ok != tc.marked || (ok && (et.Endpoint != EndpointDestination || !et.Open)) {
+			t.Errorf("openOn(%v) mark = %#v, want marked %v as the destination's open failure", tc.err, et, tc.marked)
+		}
+	}
 }
