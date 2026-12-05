@@ -520,9 +520,9 @@ the Group Replication plugin's state and the session's `group_replication_consis
 ([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)). A new connection to a server without the
 plugin sends **ten** statements (measured on Percona Server 8.4.11), four of them the last reads, which cost a small
 read each and touch no table of the job; to a server whose plugin is `ACTIVE`, nine, and thirteen when the session was
-`EVENTUAL` and is set to `BEFORE_ON_PRIMARY_FAILOVER` (measured on MySQL 8.4.13 before the `sql_mode` read was added,
-plus that read). Replica connections are pinned and not checked. Pools retire a connection after 10
-minutes, so a long run opens a replacement now and then and each pays the same. The
+`EVENTUAL` and is set to `BEFORE_ON_PRIMARY_FAILOVER` (both measured on the primary of a MySQL 8.4.13 group). Replica
+connections are pinned and not checked. Pools retire a connection after 10 minutes, so a long run opens a replacement
+now and then and each pays the same. The
 [`max_execution_time`](#max_execution_time-during-a-run) pin is one more setting in the pins' one `SET`, so it adds no
 statement to these counts; the first statement, the `max_allowed_packet` read, runs before the pins, under the
 server's global `max_execution_time`.
