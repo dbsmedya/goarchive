@@ -215,6 +215,9 @@ func stages(cfg Config) []stage {
 		{"PrimaryKeyColumns", policy, checkPrimaryKeyColumns},
 		{"StorageEngine", policy, checkStorageEngine},
 		{"RelationKeys", policy, checkRelationKeys},
+		// Under SkipPolicy, in RelationKeys' place, the relation's CHAR and VARCHAR rule alone: the loss is silent and no
+		// verification sees it (CVR-1). Exactly one of the two runs.
+		{"RelationKeyTypes", !policy, checkRelationKeyTypes},
 		{"ForeignKeyIndexes", policy, checkForeignKeyIndexes},
 
 		// The tracking schema is on the destination server for every job type.

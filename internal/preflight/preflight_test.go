@@ -57,9 +57,10 @@ func TestStagesByJobType(t *testing.T) {
 		// the destination statement caps are computed from them (spec §8.3). The group facts are read
 		// too: the identity and the report depend on them (GR C2). The multi-primary check is judged too: the
 		// bypass is its own flag (GR C7).
-		{jobspec.Archive, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
-		{jobspec.CopyOnly, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "ReadOnlyPrimaryWarning", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
-		{jobspec.Purge, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "ColumnCharsets", "PadCharKeys", "StatementCaps"}},
+		// A relation's CHAR and VARCHAR pair is judged under it too, by RelationKeyTypes in RelationKeys' place (CVR-1).
+		{jobspec.Archive, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "RelationKeyTypes", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
+		{jobspec.CopyOnly, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "ReadOnlyPrimaryWarning", "PadCharMode", "Keys", "RelationKeyTypes", "ColumnCharsets", "PadCharKeys", "JSONVerification", "DestinationKeyRead", "StatementCaps"}},
+		{jobspec.Purge, true, []string{"ReadOnly", "GroupFacts", "MultiPrimary", "PadCharMode", "Keys", "RelationKeyTypes", "ColumnCharsets", "PadCharKeys", "StatementCaps"}},
 	} {
 		got := enabledStages(Config{Spec: &jobspec.Spec{Type: tc.typ}, SkipPolicy: tc.skip})
 		if !slices.Equal(got, tc.want) {

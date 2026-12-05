@@ -46,7 +46,9 @@ Every participating table needs a `PRIMARY KEY`. A key cannot use a `FLOAT`, `DO
 `SET` or `BIT` column, any other type outside the key types in
 [Primary key checks](README_VALIDATION.md#primary-key-checks), or a prefix key part. While both
 data connections have `PAD_CHAR_TO_FULL_LENGTH` on, no key or relation column may be `CHAR`
-([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check); for a purge, on the source). The root
+([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check); for a purge, on the source). A
+relation cannot pair a `CHAR` with a `VARCHAR` column, in any collation
+([`RELATION_KEY_CHECK`](README_VALIDATION.md#relation_key_check)). The root
 table's key definition cannot change after the job is created.
 
 #### Temporal values and identities

@@ -387,11 +387,28 @@ of key order.
 
 Each `foreign_key` column must exist in its table and pair with the parent key column it
 references (`references`, by position): two integer types of the same signedness, two `DECIMAL`
-types, two character types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
+types, two `CHAR` or two `VARCHAR` types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
 `VARBINARY` with `VARBINARY`, or the same temporal type with the same fractional precision. A
 nullable `foreign_key` column is allowed: a child row with a NULL in it matches no parent.
 
-**Fix:** correct `foreign_key` or `references`, or align the column types.
+A `CHAR` column never pairs with a `VARCHAR` one, in either direction, at any level of the tree and any position of
+a composite relation, in every collation and whatever the SQL mode; within one type the lengths may differ. Under a
+NO PAD collation (the `utf8mb4` collations with `0900` in their name, the default `utf8mb4_0900_ai_ci` among them)
+InnoDB holds such a foreign key on the `CHAR` value's padded bytes, while the server returns that value without its
+padding and discovery binds it so: children were missed and cascaded away uncopied, detached by `SET NULL` or left on
+the source, or a child of another parent was taken, and verification, which reads only the rows discovery found,
+passed. The refusal names the pair, with the type's reason even when the collations differ too:
+
+```
+children.parent_id (varchar(8)) -> parentrows.id (char(8)): CHAR and VARCHAR do not pair: InnoDB compares a CHAR value with its padding and GoArchive's reads do not; give both columns the same type
+```
+
+This rule alone runs under `--skip-dangerously-validate-preflight-allow-experimental` too, under the same code,
+because the loss is silent; the bypass skips the rest of the check.
+
+**Fix:** correct `foreign_key` or `references`, or align the column types. For a `CHAR` with a `VARCHAR`, give both
+columns one type; a job that already ran with such a relation:
+[Upgrading to 3.1](README_UPGRADING_3_1.md#char-and-varchar-relation-columns-jobs-refused-that-30-ran).
 
 ### `PAD_CHAR_KEY_CHECK`
 
@@ -999,7 +1016,8 @@ it starts:
 WARNING: --skip-dangerously-validate-preflight-allow-experimental: preflight's policy checks are skipped (storage
 engines, permissions, triggers, foreign-key coverage, destination compatibility, packet size).
 The keys are still read from MySQL; a run still checks the job's log key and binding. A misspelled
-foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK.
+foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK. A relation that
+pairs a CHAR with a VARCHAR column is still refused by RELATION_KEY_CHECK.
 ```
 
 Still enforced on a run: the [connection checks](#connection-checks), the
@@ -1010,12 +1028,13 @@ their reads), [`SOURCE_READ_ONLY_CHECK`](#source_read_only_check) and
 return, and no flag skips them either), [`GROUP_MULTI_PRIMARY_CHECK`](#group_multi_primary_check) (judged on the
 mode those reads return; `--allow-multi-primary` is its only bypass),
 [`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check), `PRIMARY_KEY_CHECK`,
-`KEY_TYPE_UNSUPPORTED`, `COLUMN_CHARSET_CHECK`, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check), the statement caps (computed from the source keys
+`KEY_TYPE_UNSUPPORTED`, the [`CHAR` and `VARCHAR` rule](#relation_key_check) of `RELATION_KEY_CHECK`,
+`COLUMN_CHARSET_CHECK`, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check), the statement caps (computed from the source keys
 and, for archive and copy-only, the destination keys, which must be readable), the job's
 [startup checks](README_JOBS_SCHEMA.md#startup-checks), and the run-time guards above. The JSON
 warning is still printed. Every other check in
 [the table](#which-checks-run-for-which-command) is skipped, `TABLE_EXISTENCE_CHECK`,
-`PK_COLUMN_CHECK`, `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
+`PK_COLUMN_CHECK`, the rest of `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
 warning, but it never reads the tracking tables, so it does not test the job's registration or
 binding: a dry-run that passes does not promise the run will start. `validate` has no skip flag.
 

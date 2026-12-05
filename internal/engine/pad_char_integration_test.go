@@ -221,26 +221,36 @@ func TestMySQLPadCharKeysRefused(t *testing.T) {
 		})
 	}
 
-	// T2c: a VARCHAR(8) parent key and a CHAR(8) child foreign_key, no declared foreign key: a stock run left the
-	// children behind.
-	t.Run("T2c: VARCHAR(8) to CHAR(8)", func(t *testing.T) {
-		e := newEnv(t, "padvc")
-		e.both(t, "CREATE TABLE parentrows (id VARCHAR(8) "+noPad+" NOT NULL PRIMARY KEY) ENGINE=InnoDB",
-			"CREATE TABLE children (id INT NOT NULL PRIMARY KEY, parent_id CHAR(8) "+noPad+", KEY ix_parent (parent_id)) ENGINE=InnoDB")
-		execAll(t, e.src, "INSERT INTO parentrows VALUES ('p1'), ('p2')", "INSERT INTO children VALUES (1, 'p1'), (2, 'p2')")
-		p := e.padPools(t, true, true)
-		_, err := p.run(t, p.config(t, job(t, jobspec.Archive, parentChildJob)))
-		wantPadKeyRefusal(t, err, "children.parent_id char(8) (foreign_key)")
-		if strings.Contains(err.Error(), "parentrows.id") {
-			t.Errorf("the refusal names the VARCHAR key:\n%s", err)
-		}
-		if n := count(t, e.src, "SELECT COUNT(*) FROM children"); n != 2 {
-			t.Errorf("source children = %d, want 2", n)
-		}
-		if n := count(t, e.src, "SELECT COUNT(*) FROM parentrows"); n != 2 {
-			t.Errorf("source parentrows = %d, want 2", n)
-		}
-	})
+	// T2c: a VARCHAR(8) parent key and a CHAR(8) child foreign_key, no declared foreign key: with the mode on both
+	// sessions a stock run left the children behind. A relation never pairs a CHAR with a VARCHAR column (CVR-1), and
+	// RelationKeys runs before PadCharKeys, so with both sessions off or both on RELATION_KEY_CHECK refuses it; a
+	// differing pair is refused by PadCharMode first, as every job is (T1).
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("T2c: VARCHAR(8) to CHAR(8), both sessions on=%v", on), func(t *testing.T) {
+			e := newEnv(t, "padvc")
+			e.both(t, "CREATE TABLE parentrows (id VARCHAR(8) "+noPad+" NOT NULL PRIMARY KEY) ENGINE=InnoDB",
+				"CREATE TABLE children (id INT NOT NULL PRIMARY KEY, parent_id CHAR(8) "+noPad+", KEY ix_parent (parent_id)) ENGINE=InnoDB")
+			execAll(t, e.src, "INSERT INTO parentrows VALUES ('p1'), ('p2')", "INSERT INTO children VALUES (1, 'p1'), (2, 'p2')")
+			p := e.padPools(t, on, on)
+			_, err := p.run(t, p.config(t, job(t, jobspec.Archive, parentChildJob)))
+			const want = "children.parent_id (char(8)) -> parentrows.id (varchar(8)): CHAR and VARCHAR do not pair"
+			if err == nil || !strings.HasPrefix(err.Error(), "RELATION_KEY_CHECK: ") || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Run = %v, want RELATION_KEY_CHECK naming %q", err, want)
+			}
+			if n := count(t, e.src, "SELECT COUNT(*) FROM children"); n != 2 {
+				t.Errorf("source children = %d, want 2", n)
+			}
+			if n := count(t, e.src, "SELECT COUNT(*) FROM parentrows"); n != 2 {
+				t.Errorf("source parentrows = %d, want 2", n)
+			}
+			for _, tbl := range []string{"parentrows", "children"} {
+				if n := count(t, e.dst, "SELECT COUNT(*) FROM "+tbl); n != 0 {
+					t.Errorf("destination %s = %d rows, want 0", tbl, n)
+				}
+			}
+			noJob(t, e)
+		})
+	}
 
 	// T2d, under the bypass: the source key is (id); the destination's own primary key is (id, code CHAR(8)), which a
 	// source-only walk would not see.
