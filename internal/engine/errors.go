@@ -37,6 +37,21 @@ func (e *KeySetError) Error() string {
 		"(docs/README_LIMITATIONS.md), or a key did not round-trip through MySQL", e.Statement, e.Table, e.Matched, e.Requested, e.Extra)
 }
 
+// stageError is a batch's or recovery's error: "engine: <stage>: " before its cause's text, with the cause's own one
+// leading "engine: " left out, so the text has one engine prefix (GR-C3-1). Later occurrences and other packages'
+// prefixes stay, and a cause without a prefix reads as it is. It unwraps to the cause itself, so errors.Is and
+// errors.As see what %w would have shown them.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string {
+	return "engine: " + e.stage + ": " + strings.TrimPrefix(e.err.Error(), "engine: ")
+}
+
+func (e *stageError) Unwrap() error { return e.err }
+
 // VerificationError fails a batch whose copy does not verify (spec §7.4): the destination
 // transaction rolls back, so nothing of the batch is copied or logged.
 type VerificationError struct {
