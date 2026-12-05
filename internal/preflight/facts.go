@@ -238,6 +238,8 @@ type facts struct {
 	dstMem  uint64 // the destination's range_optimizer_max_mem_size, read by reportStatementCaps
 	srcPad  bool   // the source session's PAD_CHAR_TO_FULL_LENGTH bit, read by checkPadCharMode
 	dstPad  bool   // the destination session's, read by checkPadCharMode
+	// dstPacket is the destination's max_allowed_packet, read by checkMaxAllowedPacket; 0 when that check did not run.
+	dstPacket uint64
 }
 
 func newFacts(cfg Config, src, dst server) *facts {

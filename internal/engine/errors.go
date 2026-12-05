@@ -127,10 +127,12 @@ func (e *RecurringRootError) Error() string {
 func (e *RecurringRootError) Unwrap() error { return e.Err }
 
 // PacketError is a destination INSERT of the copy that did not fit the destination's
-// max_allowed_packet (M7c-F1). The driver sends large values as long data, so a row or a
-// statement larger than the packet fits; what does not is one value larger than it, named by
-// Column and Bytes (the largest value of the INSERT). Without a Column, the statement as a
-// whole was refused, by the driver or the server.
+// max_allowed_packet (M7c-F1). The driver sends large values as long data, and the copy cuts a
+// group of rows into INSERTs by their bytes (L2), so a row or a batch larger than the packet
+// fits; what does not is one value larger than it, named by Column and Bytes (the largest value
+// of the INSERT). Without a Column, the copy found no INSERT of the rows it could send, or the
+// driver or the server refused one: fewer rows may not help, as one row can need more bytes
+// than two.
 type PacketError struct {
 	Table, Column string
 	Bytes         int
@@ -141,7 +143,7 @@ func (e *PacketError) Error() string {
 	const see = "See docs/README_LIMITATIONS.md, \"A value larger than the destination's max_allowed_packet fails its batch\""
 	if e.Column == "" {
 		return fmt.Sprintf("engine: an INSERT into %s is larger than the destination's max_allowed_packet: %s. "+
-			"Raise max_allowed_packet on the destination, or lower batch_size, then rerun. %s", e.Table, done, see)
+			"Raise max_allowed_packet on the destination, then reconnect and rerun. %s", e.Table, done, see)
 	}
 	return fmt.Sprintf("engine: a value of %d bytes in %s.%s is larger than the destination's max_allowed_packet: %s. "+
 		"Raise max_allowed_packet on the destination above %d bytes, then rerun. %s", e.Bytes, e.Table, e.Column, done, e.Bytes, see)

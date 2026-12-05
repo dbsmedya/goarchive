@@ -130,6 +130,10 @@ type Result struct {
 	// Group is what preflight read about Group Replication on both servers, and the source's
 	// identity. It is read on every preflight, whatever checks are skipped.
 	Group Group
+	// DestinationMaxAllowedPacket is the destination's max_allowed_packet as MAX_ALLOWED_PACKET_CHECK read it: the
+	// baseline the copy sizes its INSERTs under, with the copy writer's own value (L2). It is 0 when the check did not
+	// run (--skip-preflight-policy).
+	DestinationMaxAllowedPacket uint64
 }
 
 // Run checks the job against both servers and returns the source key definitions.
@@ -168,7 +172,7 @@ func run(ctx context.Context, cfg Config, src, dst server) (*Result, error) {
 			return nil, err
 		}
 	}
-	return &Result{Keys: f.keys, Caps: f.caps, Group: f.group}, nil
+	return &Result{Keys: f.keys, Caps: f.caps, Group: f.group, DestinationMaxAllowedPacket: f.dstPacket}, nil
 }
 
 // stage is one ordered check. A failure stops the run, so a later check can never report
