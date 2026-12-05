@@ -497,7 +497,13 @@ func TestMixedFleetCacheHitRevalidatedAfterTheMutex(t *testing.T) {
 		t.Fatalf("the first call = %v after %d reads, want a pass after one", err, r.calls)
 	}
 
+	// The stop is requested by the call's own wait, after its one round, as in the test this one repeats (FLK-1).
 	stop := make(chan struct{})
+	h.gate.sleep = func(context.Context, <-chan struct{}, <-chan struct{}, time.Duration) error {
+		close(stop)
+
+		return nil
+	}
 	h.gate.mu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- h.gate.WaitForLag(context.Background(), stop) }()
@@ -505,7 +511,6 @@ func TestMixedFleetCacheHitRevalidatedAfterTheMutex(t *testing.T) {
 	setGate(t, h.store, tuning.SecondsBehindSourceWithin, "10")
 	h.gate.mu.Unlock()
 
-	close(stop)
 	if err := <-done; !errors.Is(err, ErrStopped) {
 		t.Errorf("the call returned %v, want it to have judged at tolerance 10 (a hold ended by a stop)", err)
 	}

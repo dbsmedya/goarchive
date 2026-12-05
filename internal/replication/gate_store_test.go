@@ -740,7 +740,17 @@ func TestGateCacheHitRevalidatedAfterTheMutex(t *testing.T) {
 		t.Fatalf("the first call = %v after %d reads, want a pass after one", err, r.calls)
 	}
 
+	// At 10 the replica (lag 40) holds, so a call that judges again keeps holding: a stop ends that
+	// hold. What matters is that the call probed at all. (A stop never cuts a pass short, so a call
+	// that took the old pass returns nil and never reaches a wait.) The stop is requested by the
+	// call's own wait, after its one round: requested by the test after the unlock, it raced the
+	// call, whose wait in this harness takes no time, and a late stop found more rounds (FLK-1).
 	stop := make(chan struct{})
+	h.gate.sleep = func(context.Context, <-chan struct{}, <-chan struct{}, time.Duration) error {
+		close(stop)
+
+		return nil
+	}
 	h.gate.mu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- h.gate.WaitForLag(context.Background(), stop) }()
@@ -748,10 +758,6 @@ func TestGateCacheHitRevalidatedAfterTheMutex(t *testing.T) {
 	setGate(t, h.store, tuning.SecondsBehindSourceWithin, "10")
 	h.gate.mu.Unlock()
 
-	// At 10 the replica (lag 40) holds, so a call that judges again keeps holding: a stop ends that
-	// hold. What matters is that the call probed at all. (A stop never cuts a pass short, so a call
-	// that took the old pass would have returned nil before this.)
-	close(stop)
 	if err := <-done; !errors.Is(err, ErrStopped) {
 		t.Errorf("the call returned %v, want it to have judged at tolerance 10 (a hold ended by a stop)", err)
 	}
