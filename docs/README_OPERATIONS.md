@@ -186,7 +186,7 @@ and an error always reaches stderr.
 
 | Stream | Carries |
 |---|---|
-| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (or empty). |
+| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (the default). |
 | stderr | Every error; the `WARNING:` banners; with `--progress` and a log file, the warnings and errors (as `level` keeps them) and live events. The log, when `logging.output` is `stderr`. |
 | log | Every entry, in its `format`, at its `level`. A log file is the run's record. |
 
