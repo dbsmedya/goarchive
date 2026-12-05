@@ -175,19 +175,19 @@ func (j *Job) Roots(ctx context.Context, tx Tx, st Status, after key.Key, limit 
 func (j *Job) scan(ctx context.Context, tx Tx, q string, args []any) ([]key.Key, error) {
 	rows, err := tx.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err)
+		return nil, onDestination(fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err))
 	}
 	defer func() { _ = rows.Close() }()
 	var out []key.Key
 	for rows.Next() {
 		k, err := j.log.Scan(rows)
 		if err != nil {
-			return nil, fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err)
+			return nil, onDestination(fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err))
 		}
 		out = append(out, k)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err)
+		return nil, onDestination(fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err))
 	}
 	return out, nil
 }
@@ -202,7 +202,7 @@ func (j *Job) count(ctx context.Context, statuses []Status) (int64, error) {
 	var n int64
 	q := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s IN (%s)", j.logTable, colStatus, strings.Join(phs, ", "))
 	if err := j.store.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("tracking: count the pending roots of job %q: %w", j.Name, err)
+		return 0, onDestination(fmt.Errorf("tracking: count the pending roots of job %q: %w", j.Name, err))
 	}
 	return n, nil
 }

@@ -47,6 +47,8 @@ func kindsOf(statements []string) []string {
 			out[i] = "max_error_count"
 		case strings.Contains(s, "character_set_client"):
 			out[i] = "charset"
+		case strings.Contains(s, "@@SESSION.sql_mode"):
+			out[i] = "sql_mode"
 		case strings.Contains(s, "group_replication_group_name"):
 			out[i] = "group name"
 		case strings.Contains(s, "session_variables"):
@@ -283,7 +285,7 @@ func (q *queryOnlyConn) QueryContext(ctx context.Context, query string, args []d
 
 func connectorOver(make func() driver.Conn) (warningsConnector, *modelConnector) {
 	inner := &modelConnector{make: make}
-	return warningsConnector{Connector: inner, addr: "gr2:3306"}, inner
+	return dataConnector(inner, "gr2:3306"), inner
 }
 
 func serverOf(t *testing.T, conn driver.Conn) *fenceServer {
@@ -322,10 +324,11 @@ func TestConnectorFencesEveryConnectionAndClosesARefusedOne(t *testing.T) {
 	if first.wasClosed() {
 		t.Error("the connection handed out was closed")
 	}
-	// the existing checks come first, then the library's reads
+	// the existing checks come first, then the PAD read (PAD-1), then the library's reads: the fence stays last
 	statements := kindsOf(first.statements())
-	if len(statements) < 3 || statements[0] != "max_error_count" || statements[1] != "charset" || statements[2] != "group name" {
-		t.Errorf("statements = %q, want the max_error_count and charset checks before the library's reads", statements)
+	if len(statements) < 4 || statements[0] != "max_error_count" || statements[1] != "charset" || statements[2] != "sql_mode" ||
+		statements[3] != "group name" {
+		t.Errorf("statements = %q, want the max_error_count and charset checks and the sql_mode read before the library's reads", statements)
 	}
 
 	// a replacement with an unfamiliar value is refused, closed and not handed out
@@ -353,7 +356,7 @@ func TestConnectorFencesEveryConnectionAndClosesARefusedOne(t *testing.T) {
 
 // TestConnectorLeavesAServerWithoutThePluginAlone: on a server whose plugin is not ACTIVE the connector reads and sets
 // nothing of the fence, and the statement count of a new connection there is what the spec's section 5 says: the two
-// existing checks and the library's four reads.
+// existing checks, the sql_mode read (PAD-1) and the library's four reads.
 func TestConnectorLeavesAServerWithoutThePluginAlone(t *testing.T) {
 	for _, plugin := range []string{"", "DISABLED"} {
 		c, inner := connectorOver(func() driver.Conn { return newFenceServer(plugin, "BEFORE_ON_PRIMARY_FAILOVER") })
@@ -365,8 +368,8 @@ func TestConnectorLeavesAServerWithoutThePluginAlone(t *testing.T) {
 		if execs := s.execStatements(); len(execs) != 0 {
 			t.Errorf("plugin %q: the connector ran %q on a server where the rule does not apply", plugin, execs)
 		}
-		if got := len(s.statements()); got != 2+4 {
-			t.Errorf("plugin %q: %d statements on a new connection, want the two existing checks and the library's four reads", plugin, got)
+		if got := len(s.statements()); got != 3+4 {
+			t.Errorf("plugin %q: %d statements on a new connection, want the two existing checks, the sql_mode read and the library's four reads", plugin, got)
 		}
 		if len(inner.conns) != 1 {
 			t.Errorf("plugin %q: %d connections opened", plugin, len(inner.conns))

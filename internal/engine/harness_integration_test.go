@@ -46,7 +46,7 @@ func openServer(t *testing.T, prefix, schema string, params map[string]string) *
 	}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true, globals...)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true, globals...)
 	if err != nil {
 		t.Fatal(err)
 	}

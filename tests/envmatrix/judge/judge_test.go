@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/dbsmedya/goarchive/v3/tests/envmatrix/witness"
 )
 
 // stream concatenates testdata fixtures: real `go test -json` output of small packages,
@@ -131,4 +134,62 @@ func TestJudgeExit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestJudgeReadsNoRedactedCode (alpha.2 diff read, finding 1): sql_mode_pad_char_dst accepts PAD_CHAR_KEY_CHECK beside
+// PAD_CHAR_TO_FULL_LENGTH_CHECK, so its witness, failing because the key check refused instead, would pass the row if
+// its failure printed the command's output as it came. The witness prints it through witness.Redact. For each PAD code
+// the judge cites the raw text, so the stream is read, and not the redacted one: the row fails on its failing witness.
+func TestJudgeReadsNoRedactedCode(t *testing.T) {
+	const expect = "refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK"
+	for _, code := range []string{"PAD_CHAR_TO_FULL_LENGTH_CHECK", "PAD_CHAR_KEY_CHECK"} {
+		t.Run(code, func(t *testing.T) {
+			text := "archive: the row's refusal is not in its output:\n" +
+				"Error: " + code + ": both data sessions have PAD_CHAR_TO_FULL_LENGTH on; no flag allows it.\n" +
+				"error: " + code + ": both data sessions have PAD_CHAR_TO_FULL_LENGTH on; no flag allows it."
+			if v := Judge(expect, failingWitness(t, text)); !v.OK {
+				t.Fatalf("raw: OK = false, want true; reasons %q", v.Reasons)
+			}
+			redacted := witness.Redact(text)
+			v := Judge(expect, failingWitness(t, redacted))
+			if v.OK {
+				t.Fatalf("redacted: OK = true, want false: the row passed on a failing witness that printed\n%s", redacted)
+			}
+			if want := "TestMySQLPadCharRowDestinationOnly cites no expected code"; !strings.Contains(strings.Join(v.Reasons, "\n"), want) {
+				t.Errorf("reasons %q lack %q", v.Reasons, want)
+			}
+		})
+	}
+}
+
+// failingWitness is the go test -json stream of TestMySQLPadCharRowDestinationOnly failing with text as its one error,
+// framed as go1.26.8 frames it: the error's first line after the file and line, the others indented below it.
+func failingWitness(t *testing.T, text string) io.Reader {
+	t.Helper()
+	const pkg, test = "github.com/dbsmedya/goarchive/v3/cmd/goarchive/cmd", "TestMySQLPadCharRowDestinationOnly"
+	line := func(output string) event { return event{Action: "output", Package: pkg, Test: test, Output: output} }
+	first, rest, _ := strings.Cut(text, "\n")
+	events := []event{
+		{Action: "start", Package: pkg},
+		{Action: "run", Package: pkg, Test: test},
+		line("=== RUN   " + test + "\n"),
+		line("    pad_char_integration_test.go:90: " + first + "\n"),
+	}
+	for l := range strings.Lines(rest) {
+		events = append(events, line("        "+strings.TrimSuffix(l, "\n")+"\n"))
+	}
+	events = append(events,
+		line("--- FAIL: "+test+" (0.42s)\n"),
+		event{Action: "fail", Package: pkg, Test: test},
+		event{Action: "output", Package: pkg, Output: "FAIL\n"},
+		event{Action: "fail", Package: pkg},
+	)
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	for _, e := range events {
+		if err := enc.Encode(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return strings.NewReader(b.String())
 }

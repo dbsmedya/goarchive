@@ -32,7 +32,15 @@ type DatabaseConfig struct {
 	TLS                string `yaml:"tls"` // disable, preferred, skip-verify, required
 	MaxConnections     int    `yaml:"max_connections"`
 	MaxIdleConnections int    `yaml:"max_idle_connections"`
+	// MaxExecutionTime is the endpoint's session max_execution_time in milliseconds (MXE-1): the
+	// budget MySQL gives each eligible read-only SELECT. 0, the default, is no limit, whatever the
+	// server's global. BuildDSN pins it on every connection the endpoint's pools open. Signed, so
+	// that validateDatabase can name −1 and a value above MySQL's 4294967295 itself.
+	MaxExecutionTime int64 `yaml:"max_execution_time"`
 }
+
+// maxExecutionTimeLimit is MySQL's largest max_execution_time, in milliseconds.
+const maxExecutionTimeLimit = 4294967295
 
 // ReplicationConfig configures the replication gate: the fleet of replicas to
 // monitor and the tolerance, cadence and cache lifetime applied to them.

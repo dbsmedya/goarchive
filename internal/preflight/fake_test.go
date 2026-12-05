@@ -36,6 +36,9 @@ type fakeServer struct {
 	lacking    map[validations.Privilege][]string
 	mem        uint64
 	packet     uint64 // max_allowed_packet
+	// sqlMode is the session's sql_mode, "" (the PAD bit off) by default; sqlModeErr fails its read (PAD-1).
+	sqlMode    string
+	sqlModeErr error
 	calls      []string
 
 	// The group facts. The zero values are a server without the plugin: read_only off, no
@@ -58,6 +61,11 @@ func (s *fakeServer) call(name string) {
 	if s.shared != nil {
 		*s.shared = append(*s.shared, s.name+"."+name)
 	}
+}
+
+func (s *fakeServer) SessionSQLMode(context.Context) (string, error) {
+	s.call("SessionSQLMode")
+	return s.sqlMode, s.sqlModeErr
 }
 
 func (s *fakeServer) ReplicationConfig(context.Context) (dbsrepl.Config, error) {

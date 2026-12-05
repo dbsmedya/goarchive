@@ -43,7 +43,7 @@ func openMember(t *testing.T, prefix, schema string, eventual bool) *sql.DB {
 	}
 	s := serverFor(t, prefix)
 	cfg := config.DatabaseConfig{Host: s.host, Port: s.port, User: s.user, Password: s.pass, Database: schema, TLS: "disable"}
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +158,57 @@ func newlyElectedPrimary(t *testing.T) {
 	}
 	until("gr2 to be the PRIMARY", func() bool { return strings.Contains(view(), "gr2 PRIMARY") })
 	until("gr2 to be read-only", func() bool { return str(gr2, "SELECT @@GLOBAL.super_read_only") == "1" })
+}
+
+// TestMySQLPadCharReadOnAHeldPrimary (PAD-1, a control of the server's behaviour): on the newly elected primary gr2,
+// fenced and held while it applies its backlog, a session's SELECT @@SESSION.sql_mode, which reads no table, answers
+// at once, while a read of a table on such a session is held. goarchive's connector reads the PAD bit before the
+// failover fence (TestPadCharRefusedFirstAttemptClaimsNothing places it); this shows the read cannot be what holds a
+// connection on such a primary. Each session comes through the driver alone and is then fenced with SET SESSION,
+// which a held primary answers.
+func TestMySQLPadCharReadOnAHeldPrimary(t *testing.T) {
+	requireGroupMemberSource(t)
+	newlyElectedPrimary(t)
+	db := openMember(t, "TEST_GROUP_MEMBER2", "", true)
+	ctx := context.Background()
+	fenced := func() *sql.Conn {
+		t.Helper()
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		if _, err := c.ExecContext(ctx, "SET SESSION "+heldConsistencyVar+" = '"+heldFenced+"'"); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	conn := fenced()
+	read := func(q string) (string, error) {
+		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		var v string
+		err := conn.QueryRowContext(qctx, q).Scan(&v)
+		return v, err
+	}
+	if v, err := read("SELECT @@SESSION." + heldConsistencyVar); err != nil || v != heldFenced {
+		t.Fatalf("the session's %s = %q (%v), want %s", heldConsistencyVar, v, err, heldFenced)
+	}
+	began := time.Now()
+	mode, err := read("SELECT @@SESSION.sql_mode")
+	if err != nil {
+		t.Fatalf("SELECT @@SESSION.sql_mode on the held primary: %v after %s", err, time.Since(began).Round(time.Millisecond))
+	}
+	t.Logf("sql_mode %q read in %s on the held primary", mode, time.Since(began).Round(time.Millisecond))
+
+	// The contrast, on a session of its own (a cancelled read closes its connection): a table read is held.
+	held := fenced()
+	hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var n int64
+	if err := held.QueryRowContext(hctx, "SELECT COUNT(*) FROM mysql.db").Scan(&n); err == nil {
+		t.Errorf("a table read on the fenced session answered (%d rows): the primary is not held, so the control shows nothing", n)
+	}
 }
 
 // heldCopyOnly is a copy-only run whose source is the group's newly elected primary, started and held: the

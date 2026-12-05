@@ -64,6 +64,11 @@ own session reports, not the metadata catalog the library owns, so they stay GoA
 - **Session character set** — every new source and destination connection reads its client,
   connection and results character sets and its collation, and refuses any other than `utf8mb4` /
   `utf8mb4_general_ci` (`SESSION_CHARSET_CHECK`).
+- **`PAD_CHAR_TO_FULL_LENGTH`** — every new source and destination connection reads its session's
+  `sql_mode` and keeps to its pool's first setting, and preflight reads each side's once, to refuse a
+  pair that differs (`PAD_CHAR_TO_FULL_LENGTH_CHECK`) and, with the mode on both, a job that addresses
+  rows by a `CHAR` column (`PAD_CHAR_KEY_CHECK`). The matrix rows `sql_mode_pad_char` and
+  `sql_mode_pad_char_dst` expect those two refusals, each with a witness test that must pass there.
 - **Server identity** — `@@GLOBAL.server_uuid`, `DATABASE()`, hostname and port of both pools, to
   refuse a source and destination that are one database (`SRC_DEST_IDENTITY_CHECK`).
 - **INSERT diagnostics** — `SHOW COUNT(*) WARNINGS`, `SHOW WARNINGS` and the session's
@@ -96,11 +101,11 @@ package:
 | Package | Proves |
 |---------|--------|
 | `internal/preflight` | Every check against real facts: structure, keys, relations and pairing, destination compatibility and unique indexes, triggers and their visibility proof, cascades, each permission state (role-held, `partial_revokes`, pools of one), foreign-key visibility |
-| `internal/engine` | Archive, purge and copy-only runs: the key matrix (every key type × job type), composite and permuted keys, NULL foreign keys, collations, the DST fold across the UTC pin, INSERT diagnostics, the key-set and range-warning refusals, verification detecting a changed value, recovery after a kill at every crash point, recovery stopping before any delete when the destination lacks a rediscovered row, the refusal of a self-referencing `CASCADE` or `SET NULL`, the sentinel and graceful stop, locking and concurrency, the job binding, `dry-run`'s count, first-batch rows and plans with their statements' display parts |
+| `internal/engine` | Archive, purge and copy-only runs: the key matrix (every key type × job type), composite and permuted keys, NULL foreign keys, collations, the DST fold across the UTC pin, INSERT diagnostics, a batch whose INSERTs the copy split rolled back whole, the key-set and range-warning refusals, verification detecting a changed value, recovery after a kill at every crash point, recovery stopping before any delete when the destination lacks a rediscovered row, the refusal of a self-referencing `CASCADE` or `SET NULL`, the sentinel and graceful stop, locking and concurrency, the job binding, `dry-run`'s count, first-batch rows and plans with their statements' display parts |
 | `internal/tracking` | The schema label and the refused revisions, the typed log, the log-key and binding checks, registration and leftover logs |
-| `internal/database` | The session pins, `wait_timeout`, `max_error_count`, AUTO_INCREMENT zero, the identity guard, single-statement connections, a partly failing replica fleet |
+| `internal/database` | The session pins, each endpoint's `max_execution_time` and a gate monitor's `0`, `wait_timeout`, `max_error_count`, AUTO_INCREMENT zero, the identity guard, single-statement connections, a partly failing replica fleet |
 | `internal/key` | Key SQL shapes on a real server: range access, exact `IN` matching per type, wire sizes, the range-warning check |
-| `cmd/goarchive/cmd` | Every command through the CLI layer: flags, banners, output per logging setup (stdout, stderr and the log; cron silence; `--progress`; JSON on the console), exit codes against held locks and refusals, the `dry-run` report, `validate` over every job, an archive whose rows are larger than the destination's `max_allowed_packet`, a value larger than the destination's `max_allowed_packet` (refused; run under the destination-only matrix row), an archive under a server's finite `sql_select_limit` |
+| `cmd/goarchive/cmd` | Every command through the CLI layer: flags, banners, output per logging setup (stdout, stderr and the log; cron silence; `--progress`; JSON on the console), exit codes against held locks and refusals, the `dry-run` report, `validate` over every job, an archive whose rows are larger than the destination's `max_allowed_packet`, an archive of many short values whose INSERT the copy splits under a 4 MiB packet (its setup asserted on the destination-only matrix row), a value larger than the destination's `max_allowed_packet` (refused; run under the destination-only matrix row), the 32 KiB long-data control of two rows kept in one INSERT and one row refused (`TEST_PACKET_32K=1`, on a throwaway server), an archive under a server's finite `sql_select_limit`, an archive whose root fetch runs past `source.max_execution_time` (exit 1, the budget named, the rerun at `0`) |
 
 `TestMySQLLiveReplicationGate` and `TestMySQLStopDuringHold` stop the real replica's applier, and
 `TestMySQLStopNeverCutsAPass` reads it through the live gate; they need the estate to itself.
@@ -111,7 +116,7 @@ package:
 
 The same suites under one changed environment at a time: a `SET GLOBAL` (strict and non-strict
 `sql_mode`, `ANSI_QUOTES`, `autocommit`, `max_error_count`, `max_allowed_packet`, `wait_timeout`,
-`sql_select_limit`, character sets and more), an init option (`lower_case_table_names`) or another server (Percona and
+`sql_select_limit`, `max_execution_time`, character sets and more), an init option (`lower_case_table_names`) or another server (Percona and
 Oracle, 8.0.40 to 9.7). Each row states its expected outcome — the run is exact, or refused at
 startup by name — and a judge checks it from `go test -json`
 ([tests/README.md → Environment matrix](../tests/README.md#environment-matrix)). Before every

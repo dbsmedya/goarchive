@@ -187,8 +187,8 @@ make help
 
 By default, the binary is built to `bin/goarchive` with version information injected:
 
-- Version: on a tagged commit, the tag as written, with its leading `v` (`v<version>`, where a
-  published binary reports `<version>`); otherwise the `Makefile`'s `RELEASE_VERSION`
+- Version: on a tagged commit, the tag without its leading `v` (`<version>`, as a published binary
+  reports it); otherwise the `Makefile`'s `RELEASE_VERSION`
 - Commit: Short git commit hash
 
 ## Docker Build

@@ -20,7 +20,7 @@ import (
 // exactly, and pair with the parent key column it references:
 //   - two integer types of the same signedness, of any width;
 //   - two DECIMAL types, of any precision and scale;
-//   - two character types with the same charset and collation;
+//   - two CHAR or two VARCHAR types with the same charset and collation, never one of each;
 //   - BINARY(n) with BINARY(n) of the same length, or VARBINARY with VARBINARY;
 //   - the same temporal type, with the same fractional-seconds precision.
 //
@@ -47,8 +47,8 @@ func checkRelationKeys(ctx context.Context, f *facts) error {
 	if len(issues) > 0 {
 		return &Error{Check: "RELATION_KEY_CHECK",
 			Message: "Each foreign_key column must exist in its table and pair with the parent key column it " +
-				"references: two integer types of the same signedness, two DECIMAL types, two character " +
-				"types with the same charset and collation, BINARY(n) with BINARY(n), VARBINARY with " +
+				"references: two integer types of the same signedness, two DECIMAL types, two CHAR or two " +
+				"VARCHAR types with the same charset and collation, BINARY(n) with BINARY(n), VARBINARY with " +
 				"VARBINARY, or the same temporal type",
 			Tables: issues}
 	}
@@ -100,6 +100,11 @@ func pairMismatch(c, p key.Column) string {
 	}
 	switch c.Family {
 	case key.FamilyString:
+		// The type first: a mixed pair whose collations differ too is reported by its type, in this check and in
+		// checkRelationKeyTypes alike.
+		if charWithVarchar(c, p) {
+			return charVarcharMismatch
+		}
 		if c.Charset != p.Charset || c.Collation != p.Collation {
 			return fmt.Sprintf("charset and collation differ (%s %s, %s %s)", c.Charset, c.Collation, p.Charset, p.Collation)
 		}
@@ -117,6 +122,68 @@ func pairMismatch(c, p key.Column) string {
 		}
 	}
 	return ""
+}
+
+// charVarcharMismatch is why a CHAR column and a VARCHAR column never pair in a relation (CVR-1).
+const charVarcharMismatch = "CHAR and VARCHAR do not pair: InnoDB compares a CHAR value with its padding and " +
+	"GoArchive's reads do not; give both columns the same type"
+
+// charWithVarchar reports whether c and p are a CHAR and a VARCHAR column, in either order (CVR-1). Under a NO PAD
+// collation InnoDB holds a foreign key between the two on the CHAR value's padded bytes, while the server returns that
+// value without its padding and discovery binds it so: a child is missed and cascaded, detached or left behind, or one
+// of another parent is taken, and the run reports success. The rule needs the two type names only, as the
+// BINARY/VARBINARY one does, so it holds in every collation, a PAD SPACE one included, and whatever the SQL mode.
+// FamilyString holds only CHAR(n) and VARCHAR(n).
+func charWithVarchar(c, p key.Column) bool {
+	isChar := func(col key.Column) bool { return strings.EqualFold(baseType(col.Type), "char") }
+	return c.Family == key.FamilyString && p.Family == key.FamilyString && isChar(c) != isChar(p)
+}
+
+// checkRelationKeyTypes is RELATION_KEY_CHECK's CHAR and VARCHAR rule under SkipPolicy, where checkRelationKeys does
+// not run (CVR-1): the loss is silent and no verification sees it, so the bypass does not skip it. It judges that rule
+// alone, with the predicate checkRelationKeys asks first. A foreign_key column it cannot find by its exact name, a
+// references name outside the parent's key and a type key.ColumnFromSpec rejects it leaves to the statement caps, as
+// under SkipPolicy before (reportStatementCaps).
+func checkRelationKeyTypes(ctx context.Context, f *facts) error {
+	specs, err := f.sourceSpecs(ctx)
+	if err != nil {
+		return inspectionError("relation_key_types", err)
+	}
+	var issues []string
+	for _, n := range f.tree.CopyOrder() {
+		if n.Parent == nil {
+			continue
+		}
+		parent := f.keys[n.Parent.Table]
+		for i, fkCol := range n.ForeignKey {
+			spec, found := columnSpec(specs[n.Table], fkCol)
+			if !found {
+				continue
+			}
+			refCol := n.References[i]
+			var ref key.Column
+			for _, c := range parent.Columns {
+				if c.Name == refCol {
+					ref = c
+				}
+			}
+			col, err := key.ColumnFromSpec(n.Table, spec)
+			if ref.Name == "" || err != nil || !charWithVarchar(col, ref) {
+				continue
+			}
+			issues = append(issues, fmt.Sprintf("%s.%s (%s) -> %s.%s (%s): %s", n.Table, fkCol, col.Type, n.Parent.Table, refCol,
+				ref.Type, charVarcharMismatch))
+		}
+	}
+	if len(issues) > 0 {
+		return &Error{Check: "RELATION_KEY_CHECK",
+			Message: "A relation pairs a CHAR with a VARCHAR column: InnoDB holds the foreign key on the CHAR value's " +
+				"padding and GoArchive's reads do not, so children would be missed, or taken from another parent, " +
+				"without an error. --skip-dangerously-validate-preflight-allow-experimental does not skip this check; " +
+				"give both columns the same type",
+			Tables: issues}
+	}
+	return nil
 }
 
 // baseType is a type's name without its arguments: "varbinary(16)" is "varbinary".

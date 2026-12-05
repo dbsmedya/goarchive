@@ -90,11 +90,18 @@ A full gate takes about nine minutes of the dedicated estate.
 Every change runs `make check`, and the table below adds what its paths need. Each check runs where
 it tests something the change touched, once, on the commit that survives review.
 
-**Reviews come first.** A behaviour change gets its spec and lite plan from the Fable 5.2 agent
-before the code. Each change gets Codex's MR verdict before it is merged into `dev/goarchive-3.1`.
-A fix changes the commit, so the local checks run after the review: a check run before the review
-is spent on a commit that does not ship. A finding from a check is fixed the same way and goes back
-to Codex as a re-review of the fix alone.
+**Reviews come first.** A change is built from a plan that has been reviewed before the code is
+written, and the code is read against that plan before it is merged into its prerelease's branch;
+the whole diff of a prerelease is reviewed once, before its pull request (`CLAUDE.md` →
+*Development flow*). A fix changes the commit, so the local checks run after the review: a check
+run before the review is spent on a commit that does not ship.
+
+**One gate per prerelease.** A prerelease's branch gets one full local gate on its final commit,
+and CI on its pull request into `dev/goarchive-3.1`. A change's own branch runs only what the table
+below gives it. *Gate verify* and *Matrix verify* run for a prerelease only when one of its changes
+touches a statement GoArchive sends, a server variable it reads, the dbsgomysql pin or the estate;
+they run in full for the last beta or the release candidate and on the dev→main PR. A green gate
+or estate run stands across a later change to documents only.
 
 **The change decides the checks.** A change needs every row that its diff from `dev/goarchive-3.1`
 touches, on its final commit; a mixed change needs the union:
@@ -106,15 +113,14 @@ touches, on its final commit; a mixed change needs the union:
 | Tests only | `*_test.go` | `make check`, and the changed packages' tests under `-tags=integration` on the estate |
 | Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, the `Makefile`'s test targets | `make check`; a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. The matrix and gate runs are the dev→main PR's (*The full matrix runs on GitHub*) |
 | The estate and E2E | `tests/compose.yml`, `tests/compose.group.yml`, `tests/dot.env`, `tests/dot.env.group`, `tests/docker_files/`, `tests/e2e/`, `tests/configs/`, `tests/fixtures/`, `tests/sakila-db/` | `make check`, and the changed packages' tests under `-tags=integration` on the estate; a full local gate when `run-gate.sh` or a command it runs changed. The E2E runs are the dev→main PR's *Gate verify* |
-| Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the changed packages' tests under `-tags=integration` on the estate. The dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate |
+| Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the tests of the changed behaviour, by name, under `-tags=integration` on the estate where they need a server. The whole packages and the E2E run in the prerelease's one gate; the dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate on every image |
 | Build and packaging | the `Makefile`'s build and release targets, `Dockerfile`, `.dockerignore`, `.github/workflows/release.yml`, `docker.yml` | `make check`. The dev→main PR's CI, Docker, *Gate verify* and *Matrix verify* runs, and the release procedure's artifact checks |
 | A release | the version bump | `make check`. The dev→main PR that contains the bump runs CI, Docker, *Gate verify* and *Matrix verify* on its head SHA, and the release procedure's artifact checks |
 | Any other path | | no exemption: the gate plan classifies it into a row above before the work goes on, and a review that finds a path the plan left out treats it as a finding |
 
 **Baselines.** The integration inventory and gate timings in `tests/AGENTS.md` (*Measured baselines*)
-are re-measured once per dev→main PR, when tests were added or removed since the last measurement:
-from that PR's *Gate verify* integration counts, or from a local `gate-agent` run on its head SHA
-when the operator asks.
+are re-measured after each prerelease's gate, from that run, in a commit that changes documents
+only; and at the dev→main PR from its *Gate verify* integration counts.
 
 **Each plan carries a gate plan.** It names, for each task, the check that exercises the task's
 change, and the change's local checks from the table, so the checks are planned with the work.
@@ -683,8 +689,11 @@ the seeded Sakila estate instead (for example `internal/key`'s key facts on `fil
 The suites open their pools as goarchive opens its own, through `database.OpenPool`: the same
 session pins, per-connection checks and pool checks, with the open-connection cap lifted, as the
 suites race more sessions than a run does. A server global a test stands in for (`sql_mode`,
-`max_execution_time`, `range_optimizer_max_mem_size`) is a `database.Global`, layered under the
-pins as a real global is. A few files open a raw pool on purpose: the `internal/database` pin
+`range_optimizer_max_mem_size`) is a `database.Global`, layered under the pins as a real global is.
+`database.Global` refuses a global that goarchive pins, `max_execution_time` among them, and a name
+given twice in any case, even with one value. A test that needs a SELECT budget sets the endpoint's
+`max_execution_time` instead, as a file does: `internal/lock`'s wait under a statement timer opens its
+pool at 1000. A few files open a raw pool on purpose: the `internal/database` pin
 tests, the engine's UTC refusal and INSERT diagnostics backstop, the trigger-visibility pool and
 the charset probes. `TestIntegrationPoolsUseOpenPool` (`tests/harness`) lists each one with its
 reason and fails on a raw open in any other integration test file.
@@ -776,12 +785,40 @@ server version. The rows are in [`envmatrix/rows.tsv`](envmatrix/rows.tsv), and 
 its expected outcome. Under every row a run must be exact, or refused at startup with a named
 error, or fail closed by name before it changes anything. The suites open goarchive's own
 pools, so under `max_error_count_0` a session at 0 is raised to 1024, or refused at open with
-`MAX_ERROR_COUNT_CHECK` for an account that may not raise it, as the binary refuses it. A row
+`MAX_ERROR_COUNT_CHECK` for an account that may not raise it, as the binary refuses it; under
+`max_execution_time_1000` a data session is pinned to `0` over the global, which
+`TestMySQLMaxExecutionTimeMatrixDefault` shows with roots whose reads sleep 1.5 s. A row
 expected to `pass` has no failing test. A row expected to `refuse:CODE|…` passes
 only if every failing test's own output cites one of those codes, a failing parent's own lines
 included. A panic, a timeout, a build failure, a test or package that started and never
 finished, or a `go test` exit status that disagrees with its output (a killed run) fails any
 row. The judge (`envmatrix/judge`) decides each row from `go test -json`.
+
+A refusal row proves little by itself: the judge accepts one with no failing test, and a failing
+test that prints the row's code. So a row that a check depends on has a witness, a test that skips
+everywhere but its row, fails there when the row's setup did not apply, and must pass there; its
+failures print no refusal code. What a witness's failure prints goes through `envmatrix/witness`'s
+`Redact`, which writes each code's `_CHECK` as `_check`, and `TestJudgeReadsNoRedactedCode`
+(`envmatrix/judge`) shows the judge reads neither PAD code once redacted. `TestMySQLPadCharRowBothOn`
+is `sql_mode_pad_char`'s (`PAD_CHAR_TO_FULL_LENGTH` on both servers, `refuse:PAD_CHAR_KEY_CHECK`) and
+`TestMySQLPadCharRowDestinationOnly` is `sql_mode_pad_char_dst`'s (on the destination only,
+`refuse:PAD_CHAR_TO_FULL_LENGTH_CHECK|PAD_CHAR_KEY_CHECK`: a pair made of two schemas of the destination
+server has the mode on both sides, so the key check refuses `TestMySQLAPlainPairGetsNoGroupBlock`'s
+`CHAR`-keyed job there, and any other test that cites it on that row is a defect); each witness runs
+`validate` and an archive of a `CHAR`-keyed job and finds its own row's one code and both servers
+unchanged. On `sql_mode_pad_char`, `TestMySQLPadCharPayloadControl`
+passes too: a job with integer keys and a `CHAR` payload is not refused. `TestMatrixPadCharRowsDeclared`
+(`tests/harness`) ties each witness to its row, as `TestMatrixPacketRowDeclared` ties
+`TestMySQLArchiveValueLargerThanThePacket` to `max_allowed_packet_dst_4m`, a `pass` row, and
+`TestMatrixInlinePacketRowDeclared` ties `TestMySQLArchiveInlineValuesWiderThanThePacket` to it: that test
+runs everywhere, and on that row asserts the 4 MiB destination first.
+
+One control runs outside the matrix, on a throwaway server of its own: `TestMySQLArchiveTwoRowLongDataControl`
+needs a global `max_allowed_packet` of 32768, where two rows of 259-byte `BLOB`s fit one INSERT and one row does
+not. Start a server with `--max-allowed-packet=32768`, point `TEST_DEST_*` at it (the test puts both its schemas
+there), and run `TEST_PACKET_32K=1 go test -tags=integration -count=1 ./cmd/goarchive/cmd -run
+'^TestMySQLArchiveTwoRowLongDataControl$'`. With `TEST_PACKET_32K=1` a server at another value, or a skip, fails
+it; without it, it skips ([Expected skips](#expected-skips)).
 
 | Kind | What the runner does |
 |---|---|
@@ -1075,9 +1112,9 @@ system's). The last two are *conditional* on a tool, and a Mac without `socat` p
 
 The gate's integration stage: `go test -tags=integration ./internal/... ./cmd/...` against db1 and db2
 (`tests/scripts/run-tests.sh --integration-only`). The tag compiles the unit tests too, so every SKIP
-of *make check on a Mac* prints here as well, and with them these. Each of the six below needs a server
+of *make check on a Mac* prints here as well, and with them these. Each of the ten below needs a server
 setting the estate does not have, and **runs on its row** of the environment matrix (a row sets that
-setting on a throwaway pair).
+setting on a throwaway pair), or, for the 32 KiB control, in its own named run on a throwaway server.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1086,6 +1123,10 @@ setting on a throwaway pair).
 | `TestMySQLWaitTimeout` (its side A subtest) | `@@GLOBAL.wait_timeout` is not below the 30 s keep-alive | row `wait_timeout_10` |
 | `TestMySQLInitConnectCharset/text`, `TestMySQLInitConnectCharset/key` | the account's session is already `utf8mb4`; the pair needs a narrowed one | row `init_connect_set_names` |
 | `TestMySQLArchiveValueLargerThanThePacket` | the estate's two servers have the same `max_allowed_packet`, so no value exceeds the destination's and fits the source's | row `max_allowed_packet_dst_4m`, where a skip is a failure |
+| `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
+| `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
+| `TestMySQLMaxExecutionTimeMatrixDefault` | `TEST_MATRIX_ROW` is not `max_execution_time_1000`: it needs both servers' global `max_execution_time` at 1000 | row `max_execution_time_1000`, where a skip is a failure |
+| `TestMySQLArchiveTwoRowLongDataControl` | `TEST_PACKET_32K` is not `1`: it needs a server whose global `max_allowed_packet` is 32768 | its named run on a throwaway server (`TEST_PACKET_32K=1`), where a skip is a failure |
 
 The tests below need a Group Replication member as `TEST_SOURCE`. On this estate (db1 is a plain
 server), on every GitHub row and on every plain *Gate verify* image they skip, one line per test; they run on
@@ -1106,9 +1147,10 @@ The same stage with `TOPOLOGY=group` (`tests/scripts/run-tests.sh --integration-
 against gr1 as the source, gr-dest as the destination and gr-replica as the replica
 ([The group estate](#the-group-estate)); *Gate verify*'s `integration-group` job runs it on one image per
 series. **None of the group-only tests above skips here**: every one of them runs. What prints is the plain
-estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the six rows below, ten in all
-(measured at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`; the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and
-9.7.4). Each of the six needs a server setting no estate has, and runs on its row of the environment matrix.
+estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the ten skips below, fourteen in all
+(measured before PAD-1's two row witnesses, MXE-1's and L2's 32 KiB control at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`;
+the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and 9.7.4). Each of the ten needs a server setting no estate has, and
+runs on its row of the environment matrix, or, for the 32 KiB control, in its own named run.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1117,6 +1159,10 @@ estate's SKIP lines less those group-only tests: the four of *make check on a Ma
 | `TestMySQLWaitTimeout` (its side A subtest) | `@@GLOBAL.wait_timeout` is not below the 30 s keep-alive | row `wait_timeout_10` |
 | `TestMySQLInitConnectCharset/text`, `TestMySQLInitConnectCharset/key` | the account's session is already `utf8mb4`; the pair needs a narrowed one | row `init_connect_set_names` |
 | `TestMySQLArchiveValueLargerThanThePacket` | the estate's two servers have the same `max_allowed_packet`, so no value exceeds the destination's and fits the source's | row `max_allowed_packet_dst_4m`, where a skip is a failure |
+| `TestMySQLPadCharRowBothOn` | the estate's servers do not have `PAD_CHAR_TO_FULL_LENGTH` in their global `sql_mode` | row `sql_mode_pad_char`, where a skip is a failure |
+| `TestMySQLPadCharRowDestinationOnly` | the estate's destination does not have `PAD_CHAR_TO_FULL_LENGTH` in its global `sql_mode` while the source has not | row `sql_mode_pad_char_dst`, where a skip is a failure |
+| `TestMySQLMaxExecutionTimeMatrixDefault` | `TEST_MATRIX_ROW` is not `max_execution_time_1000`: it needs both servers' global `max_execution_time` at 1000 | row `max_execution_time_1000`, where a skip is a failure |
+| `TestMySQLArchiveTwoRowLongDataControl` | `TEST_PACKET_32K` is not `1`: it needs a server whose global `max_allowed_packet` is 32768 | its named run on a throwaway server (`TEST_PACKET_32K=1`), where a skip is a failure |
 
 ### The L1 to L5 containers
 
@@ -1220,6 +1266,7 @@ skip.
 | `TEST_DEST_DB` | sakila_archive | Destination database name |
 | `TEST_REPLICA_HOST` | 127.0.0.1 | Replica MySQL host (replication-lag tests) |
 | `TEST_REPLICA_PORT` | 3308 | Replica MySQL port |
+| `TEST_PACKET_32K` | (unset) | `1` runs `TestMySQLArchiveTwoRowLongDataControl` against `TEST_DEST_*`, a throwaway server at `max_allowed_packet` 32768 ([Environment matrix](#environment-matrix)); unset, it skips |
 | `TEST_MATRIX_ROW` | (unset) | The environment-matrix row the suites run under; `run-matrix.sh` sets it for each row. A test tied to one row reads it, so on that row it fails instead of skipping when the row's setup did not apply |
 | `REPL_USER` | repl | Replication account created on db1 and used by db3 |
 | `REPL_PASSWORD` | (from .env) | Its password. Injected into SQL as a single-quoted literal, so a value containing a single quote is **rejected**, not escaped. |
@@ -1269,7 +1316,7 @@ docker compose down -v      # the -v is what removes the data volumes
 | `e2e/lib/` | The E2E harness — engine, registry, assertions, estate helpers, the tracking-table reader and the interrupt/resume arm |
 | `e2e/<category>/NN-*.test.sh` | One declaration file per test, grouped by the command under test |
 | `harness/` | Database-free tests of the test infrastructure: the E2E library (against a fake `mysql-query.sh`), version and toolchain drift, the consumer policy, every tracked Markdown file's relative links and anchors (`TestDocLinks`), the doc headings that error messages quote (`TestErrorMessagesQuoteDocHeadings`), actionlint on the workflows (`TestWorkflowsPassActionlint`), and the integration suites' pools (`TestIntegrationPoolsUseOpenPool`) |
-| `envmatrix/` | The environment matrix: `rows.tsv`, `run-matrix.sh`, the judge, and `group/`, dbsgomysql's Group Replication cluster |
+| `envmatrix/` | The environment matrix: `rows.tsv`, `run-matrix.sh`, the judge, `witness/` (what a failing row witness prints through, so the judge reads no code from it), and `group/`, dbsgomysql's Group Replication cluster |
 | `scripts/check-servers.sh` | Database connectivity checker |
 | `scripts/get_sakila_db.sh` | Downloads the Sakila database |
 | `scripts/dump_master.js` | MySQL Shell script for schema dump |

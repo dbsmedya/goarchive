@@ -130,6 +130,10 @@ type Result struct {
 	// Group is what preflight read about Group Replication on both servers, and the source's
 	// identity. It is read on every preflight, whatever checks are skipped.
 	Group Group
+	// DestinationMaxAllowedPacket is the destination's max_allowed_packet as MAX_ALLOWED_PACKET_CHECK read it: the
+	// baseline the copy sizes its INSERTs under, with the copy writer's own value (L2). It is 0 when the check did not
+	// run (--skip-dangerously-validate-preflight-allow-experimental).
+	DestinationMaxAllowedPacket uint64
 }
 
 // Run checks the job against both servers and returns the source key definitions.
@@ -168,7 +172,7 @@ func run(ctx context.Context, cfg Config, src, dst server) (*Result, error) {
 			return nil, err
 		}
 	}
-	return &Result{Keys: f.keys, Caps: f.caps, Group: f.group}, nil
+	return &Result{Keys: f.keys, Caps: f.caps, Group: f.group, DestinationMaxAllowedPacket: f.dstPacket}, nil
 }
 
 // stage is one ordered check. A failure stops the run, so a later check can never report
@@ -205,6 +209,9 @@ func stages(cfg Config) []stage {
 		// whatever is skipped.
 		{"ReplicationType", policy && gated, checkReplicationType},
 		{"ReplicationBanner", gated, warnUnmonitoredGroup},
+		// Each data session's PAD_CHAR_TO_FULL_LENGTH bit, for every job type and under SkipPolicy too: the two
+		// servers would return CHAR values differently, and no flag allows it (PAD-1).
+		{"PadCharMode", true, checkPadCharMode},
 
 		// Structure first: the earliest actionable failure.
 		{"TablesExist", policy, checkTablesExist},
@@ -212,6 +219,9 @@ func stages(cfg Config) []stage {
 		{"PrimaryKeyColumns", policy, checkPrimaryKeyColumns},
 		{"StorageEngine", policy, checkStorageEngine},
 		{"RelationKeys", policy, checkRelationKeys},
+		// Under SkipPolicy, in RelationKeys' place, the relation's CHAR and VARCHAR rule alone: the loss is silent and no
+		// verification sees it (CVR-1). Exactly one of the two runs.
+		{"RelationKeyTypes", !policy, checkRelationKeyTypes},
 		{"ForeignKeyIndexes", policy, checkForeignKeyIndexes},
 
 		// The tracking schema is on the destination server for every job type.
@@ -221,6 +231,9 @@ func stages(cfg Config) []stage {
 		// Every job type, under SkipPolicy too: the loss is silent and no verification sees it
 		// (CHS-1).
 		{"ColumnCharsets", true, checkColumnCharsets},
+		// With the PAD bit on both sides, a job addressing rows by a CHAR column, for every job type and under
+		// SkipPolicy too: rows are skipped or lost without an error (PAD-1).
+		{"PadCharKeys", true, checkPadCharKeys},
 		// Archive and copy-only, under SkipPolicy too: count and none cannot see a JSON value
 		// the destination's parser changes, so the operator is told which columns (JSN-1).
 		{"JSONVerification", profile != ProfileSourceOnly, checkJSONVerification},

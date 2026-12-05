@@ -44,7 +44,11 @@ or the content of JSON values.
 
 Every participating table needs a `PRIMARY KEY`. A key cannot use a `FLOAT`, `DOUBLE`, `ENUM`,
 `SET` or `BIT` column, any other type outside the key types in
-[Primary key checks](README_VALIDATION.md#primary-key-checks), or a prefix key part. The root
+[Primary key checks](README_VALIDATION.md#primary-key-checks), or a prefix key part. While both
+data connections have `PAD_CHAR_TO_FULL_LENGTH` on, no key or relation column may be `CHAR`
+([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check); for a purge, on the source). A
+relation cannot pair a `CHAR` with a `VARCHAR` column, in any collation
+([`RELATION_KEY_CHECK`](README_VALIDATION.md#relation_key_check)). The root
 table's key definition cannot change after the job is created.
 
 #### Temporal values and identities
@@ -156,8 +160,8 @@ watching memory ([Tuning throughput](README_OPERATIONS.md#tuning-throughput)).
 #### A value larger than the destination's `max_allowed_packet` fails its batch
 
 One value larger than the destination's `max_allowed_packet` cannot be sent, so its batch fails;
-raise `max_allowed_packet` above it. An INSERT whose values together exceed the destination's
-`max_allowed_packet` can be refused whole, though each value fits: lower `batch_size`.
+raise `max_allowed_packet` above it. So does a batch the copy cannot split to fit: one row whose
+inline values exceed the packet, or rarely rows of very different widths at a small packet.
 
 #### The copy transaction spans all tables
 

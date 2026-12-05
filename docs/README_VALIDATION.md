@@ -78,6 +78,7 @@ type.
 | `SOURCE_GROUP_VIEW_PERMISSION_CHECK` | ✅ | ✅ | ✅ |
 | `GROUP_MULTI_PRIMARY_CHECK` | ✅ | ✅ | ✅ |
 | `REPLICATION_TYPE_CHECK` | ✅ (replication enabled) | ✅ (replication enabled) | ❌ |
+| `PAD_CHAR_TO_FULL_LENGTH_CHECK` | ✅ | ✅ | ✅ |
 | `TABLE_EXISTENCE_CHECK` | ✅ | ✅ | ✅ |
 | `PRIMARY_KEY_CHECK` | ✅ | ✅ | ✅ |
 | `KEY_TYPE_UNSUPPORTED` | ✅ | ✅ | ✅ |
@@ -90,6 +91,7 @@ type.
 | `DEST_TABLE_EXISTENCE_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_STORAGE_ENGINE_CHECK` | ✅ | ❌ | ✅ |
 | `COLUMN_CHARSET_CHECK` | ✅ | ✅ | ✅ |
+| `PAD_CHAR_KEY_CHECK` | ✅ | ✅ | ✅ |
 | `DEST_KEY_IDENTITY_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_SCHEMA_COMPATIBILITY_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_WRITE_PERMISSION_CHECK` | ✅ | ❌ | ✅ |
@@ -117,6 +119,8 @@ type.
 - **`GROUP_MULTI_PRIMARY_CHECK`** judges the mode of each server whose plugin is `ACTIVE` with a group name,
   right after those facts, for every job type. No flag but its own, `--allow-multi-primary`, skips it:
   `--skip-dangerously-validate-preflight-allow-experimental` does not.
+- **`PAD_CHAR_TO_FULL_LENGTH_CHECK` and `PAD_CHAR_KEY_CHECK`** run for every job type, and no flag skips
+  either: `--skip-dangerously-validate-preflight-allow-experimental` does not.
 - **Purge** copies nothing, but its tracking tables live in the destination's `job_schema`, so
   it still connects to the destination and runs `JOB_SCHEMA_PERMISSION_CHECK`.
 - **Copy-only** deletes nothing, so no cascade can fire: it skips the foreign-key visibility
@@ -130,7 +134,8 @@ type.
 
 ## Connection checks
 
-These run when GoArchive connects, before preflight and before any tracking row is written.
+These run when GoArchive connects, before preflight and before any tracking row is written;
+`PAD_CHAR_TO_FULL_LENGTH_CHECK` also compares the two sides in preflight.
 `--skip-dangerously-validate-preflight-allow-experimental` does not reach them.
 
 ### `SRC_DEST_IDENTITY_CHECK`
@@ -228,8 +233,9 @@ value decides nothing.
 | `ACTIVE` | Cannot be read, the `SET` is refused, or it does not read back as set | Refuses the connection |
 
 A server without the plugin is not changed. Each new connection to it costs four small reads of the plugin's state
-and the session's consistency, none of which reads a table of the job (a new connection to a plain server sends nine
-statements in all: the driver's three, the two checks above and these four). A refusal fails the run with the server named, what was found, and the two ways out:
+and the session's consistency, none of which reads a table of the job (a new connection to a plain server sends ten
+statements in all: the driver's three, the two checks above, the read of
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check) and these four). A refusal fails the run with the server named, what was found, and the two ways out:
 
 ```
 GROUP_CONSISTENCY_CHECK: gr2:3306: cannot set the session's group_replication_consistency to BEFORE_ON_PRIMARY_FAILOVER: Error 1227 (42000): Access denied; you need (at least one of) the SYSTEM_VARIABLES_ADMIN or SESSION_VARIABLES_ADMIN privilege(s) for this operation. GoArchive makes every session on a server whose Group Replication plugin is active wait for a newly elected primary's backlog, and it will not run on one it cannot make so. Either give this account the privilege the server asks for that SET (SESSION_VARIABLES_ADMIN or SYSTEM_VARIABLES_ADMIN, where it asks for one), or make a stronger value this account's or the server's default: group_replication_consistency BEFORE_ON_PRIMARY_FAILOVER, BEFORE, AFTER or BEFORE_AND_AFTER
@@ -239,6 +245,41 @@ GROUP_CONSISTENCY_CHECK: gr2:3306: cannot set the session's group_replication_co
 ([Permissions](README_PERMISSIONS.md#privilege-matrix)). A connection that dies during the check is an ordinary
 connection failure, retried like one; a refusal is a property of the server and the account and is not retried.
 Replica connections are not checked: they read replica status only.
+
+### `PAD_CHAR_TO_FULL_LENGTH_CHECK`
+
+With `PAD_CHAR_TO_FULL_LENGTH` in a session's `sql_mode`, MySQL returns a `CHAR` value padded with spaces to the
+column's full width, and GoArchive binds the bytes it reads back as keys. Each session keeps its server's setting
+([Session settings](README_CONFIGURATION.md#session-settings)), so a source and a destination that differ return the
+same `CHAR` value differently. This check refuses such a pair, for every job type: preflight reads `@@SESSION.sql_mode`
+on each side after the read-only and [Group Replication](README_GROUP_REPLICATION.md#what-is-read) checks, before it
+reads any table, and compares the two. The mode is on when `PAD_CHAR_TO_FULL_LENGTH` is one of the comma-separated values,
+in any letter case:
+
+```
+PAD_CHAR_TO_FULL_LENGTH_CHECK: the source session has PAD_CHAR_TO_FULL_LENGTH off and the destination session has it on. The two servers then return the same CHAR value differently, so the job is refused; no flag allows it. Give both data connections the same setting (the server's global sql_mode, or its init_connect where that applies to the account) and reconnect. A where over CHAR columns matches other rows under another setting. If the job has unfinished work, reconcile it on both servers before changing a setting; before resuming, review every root the where then selects, not only the dry-run's first batch.
+```
+
+The same rule holds for every connection a run opens later. Every new source and destination connection, at
+startup or opened later by its pool, reads its session's `sql_mode` after the character-set check; once it has
+passed the [failover fence](#group_consistency_check), the first such connection of a pool sets that pool's setting,
+and a later one with the other setting is closed before the pool hands it out:
+
+```
+PAD_CHAR_TO_FULL_LENGTH_CHECK: db1:3306: a new connection has PAD_CHAR_TO_FULL_LENGTH on, and this run's earlier connections to the server had it off. The server's sql_mode changed during the run, or a proxy sent the connection to a server with another setting. The connection was closed and no job statement ran on it.
+```
+
+A statement that needed that connection fails with this error, possibly after earlier batches committed; what the run
+had logged and not finished stays pending, and the next start judges the pair afresh. A read the server refuses, or
+answers in the wrong shape, refuses the connection with the cause (`cannot read the session's sql_mode`); a connection
+that dies during the read is an ordinary connection failure, retried like one. The check proves the session when the
+connection is admitted; a proxy that moves an admitted session to another server is not covered, as with the other
+session pins. Replica connections are not checked: they read replica status only.
+
+**Fix:** give both data connections the same setting. Changing it changes which rows a `where` over `CHAR` columns
+selects, and a job with unfinished work resumes under the new one: read
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work)
+first. With the mode on both sides, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check) judges the job's keys.
 
 ---
 
@@ -346,11 +387,56 @@ of key order.
 
 Each `foreign_key` column must exist in its table and pair with the parent key column it
 references (`references`, by position): two integer types of the same signedness, two `DECIMAL`
-types, two character types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
+types, two `CHAR` or two `VARCHAR` types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
 `VARBINARY` with `VARBINARY`, or the same temporal type with the same fractional precision. A
 nullable `foreign_key` column is allowed: a child row with a NULL in it matches no parent.
 
-**Fix:** correct `foreign_key` or `references`, or align the column types.
+A `CHAR` column never pairs with a `VARCHAR` one, in either direction, at any level of the tree and any position of
+a composite relation, in every collation and whatever the SQL mode; within one type the lengths may differ. Under a
+NO PAD collation (the `utf8mb4` collations with `0900` in their name, the default `utf8mb4_0900_ai_ci` among them)
+InnoDB holds such a foreign key on the `CHAR` value's padded bytes, while the server returns that value without its
+padding and discovery binds it so: children were missed and cascaded away uncopied, detached by `SET NULL` or left on
+the source, or a child of another parent was taken, and verification, which reads only the rows discovery found,
+passed. The refusal names the pair, with the type's reason even when the collations differ too:
+
+```
+children.parent_id (varchar(8)) -> parentrows.id (char(8)): CHAR and VARCHAR do not pair: InnoDB compares a CHAR value with its padding and GoArchive's reads do not; give both columns the same type
+```
+
+This rule alone runs under `--skip-dangerously-validate-preflight-allow-experimental` too, under the same code,
+because the loss is silent; the bypass skips the rest of the check.
+
+**Fix:** correct `foreign_key` or `references`, or align the column types. For a `CHAR` with a `VARCHAR`, give both
+columns one type; a job that already ran with such a relation:
+[Upgrading to 3.1](README_UPGRADING_3_1.md#char-and-varchar-relation-columns-jobs-refused-that-30-ran).
+
+### `PAD_CHAR_KEY_CHECK`
+
+When both data sessions have `PAD_CHAR_TO_FULL_LENGTH` on ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check)),
+MySQL returns a `CHAR` value padded to its full width, and GoArchive binds those bytes back. A key read that way can
+skip a root, find no children for a parent, or leave a cascade to delete children that were never copied, while the
+run reports success. So a job is refused when a column it addresses rows by has the base type `char`, of any length
+and collation (`NATIONAL CHAR` included, as MySQL reports it as `char`):
+
+| Job type | Columns judged |
+|---|---|
+| `archive`, `copy-only` | on the source, every column of each job table's primary key and of each relation (the child's `foreign_key` columns and the parent's columns they reference); on the destination, the column of the same name for each of those, and every column of each destination table's own primary key |
+| `purge` | the same columns on the source only |
+
+The message names every such column once, in the tree's order, with its type and why it is judged (`key`,
+`foreign_key`, `references`, `primary key`); a destination column is marked `destination:`:
+
+```
+PAD_CHAR_KEY_CHECK: both data sessions have PAD_CHAR_TO_FULL_LENGTH on, and this job addresses rows by CHAR columns: parentrows.id char(8) (key), children.parent_id char(12) (foreign_key). Under this mode GoArchive can skip roots and miss child rows of such keys without an error, so the job is refused; no flag allows it. Turning the mode off for both data connections changes which rows a where over CHAR columns matches. If the job has unfinished work, reconcile it on both servers before changing the mode; before resuming, review every root the where then selects, not only the dry-run's first batch.
+```
+
+A `CHAR` column that is only copied, or only named in the `where`, is not judged; `BINARY` and `VARCHAR` columns
+return the same bytes under the mode. With the mode off on either side the check judges nothing. It runs after
+`COLUMN_CHARSET_CHECK`, under `--skip-dangerously-validate-preflight-allow-experimental` too.
+
+**Fix:** turn the mode off for both data connections, after reading
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work),
+or leave the table out of the job.
 
 ---
 
@@ -753,8 +839,12 @@ The message names the server, the statement, the table and the bytes needed, and
 that fit: raise `max_allowed_packet` to at least that size; lower `batch_size` or
 `batch_delete_size` to the largest count that fits; or, for a statement at its cap, lower
 `range_optimizer_max_mem_size` (set it, when it is 0) to shrink the cap. INSERTs carry rows, not
-keys, and are not bounded here: the driver sends their large values separately, so what can still
-fail them is one value larger than the destination's packet, or rarely the whole statement
+keys, and are not bounded here: the copy sizes each by its bytes when it runs, against its
+connection's `max_allowed_packet` and the destination's value this check read (its connection's
+alone when the check was skipped), and splits a group of rows that does not fit
+([INSERT diagnostics and subdivision](README_OPERATIONS.md#insert-diagnostics-and-subdivision)). What
+can still fail one is a value larger than the destination's packet, or an INSERT the copy finds no
+way to split
 ([Known Limits](README_LIMITATIONS.md#a-value-larger-than-the-destinations-max_allowed_packet-fails-its-batch)).
 
 ---
@@ -930,7 +1020,8 @@ it starts:
 WARNING: --skip-dangerously-validate-preflight-allow-experimental: preflight's policy checks are skipped (storage
 engines, permissions, triggers, foreign-key coverage, destination compatibility, packet size).
 The keys are still read from MySQL; a run still checks the job's log key and binding. A misspelled
-foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK.
+foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK. A relation that
+pairs a CHAR with a VARCHAR column is still refused by RELATION_KEY_CHECK.
 ```
 
 Still enforced on a run: the [connection checks](#connection-checks), the
@@ -939,13 +1030,15 @@ Still enforced on a run: the [connection checks](#connection-checks), the
 their reads), [`SOURCE_READ_ONLY_CHECK`](#source_read_only_check) and
 [`DEST_READ_ONLY_CHECK`](#dest_read_only_check) (judged on the configurations those reads
 return, and no flag skips them either), [`GROUP_MULTI_PRIMARY_CHECK`](#group_multi_primary_check) (judged on the
-mode those reads return; `--allow-multi-primary` is its only bypass), `PRIMARY_KEY_CHECK`,
-`KEY_TYPE_UNSUPPORTED`, `COLUMN_CHARSET_CHECK`, the statement caps (computed from the source keys
+mode those reads return; `--allow-multi-primary` is its only bypass),
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check), `PRIMARY_KEY_CHECK`,
+`KEY_TYPE_UNSUPPORTED`, the [`CHAR` and `VARCHAR` rule](#relation_key_check) of `RELATION_KEY_CHECK`,
+`COLUMN_CHARSET_CHECK`, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check), the statement caps (computed from the source keys
 and, for archive and copy-only, the destination keys, which must be readable), the job's
 [startup checks](README_JOBS_SCHEMA.md#startup-checks), and the run-time guards above. The JSON
 warning is still printed. Every other check in
 [the table](#which-checks-run-for-which-command) is skipped, `TABLE_EXISTENCE_CHECK`,
-`PK_COLUMN_CHECK`, `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
+`PK_COLUMN_CHECK`, the rest of `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
 warning, but it never reads the tracking tables, so it does not test the job's registration or
 binding: a dry-run that passes does not promise the run will start. `validate` has no skip flag.
 

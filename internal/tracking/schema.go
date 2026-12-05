@@ -159,7 +159,7 @@ func (s *Store) readState(ctx context.Context) (schemaState, error) {
 		case err == nil:
 			st.labelled = true
 		case !errors.Is(err, sql.ErrNoRows):
-			return st, fmt.Errorf("tracking: read the tracking-schema label in %q: %w", s.schema, err)
+			return st, onDestination(fmt.Errorf("tracking: read the tracking-schema label in %q: %w", s.schema, err))
 		}
 	}
 	if st.job {
@@ -176,7 +176,7 @@ func (s *Store) readState(ctx context.Context) (schemaState, error) {
 		case err == nil:
 			st.jobHasRow = true
 		case !errors.Is(err, sql.ErrNoRows):
-			return st, fmt.Errorf("tracking: read %s.%s: %w", s.schema, jobTableName, err)
+			return st, onDestination(fmt.Errorf("tracking: read %s.%s: %w", s.schema, jobTableName, err))
 		}
 	}
 	return st, nil
@@ -263,7 +263,7 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 	}
 	var label string
 	if err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT schema_version FROM %s WHERE id = 1", s.metaTable)).Scan(&label); err != nil {
-		return fmt.Errorf("tracking: read back the tracking-schema label in %q: %w", s.schema, err)
+		return onDestination(fmt.Errorf("tracking: read back the tracking-schema label in %q: %w", s.schema, err))
 	}
 	if label != SchemaLabel {
 		return &SchemaError{Schema: s.schema, Found: fmt.Sprintf("report schema_version %q", label)}

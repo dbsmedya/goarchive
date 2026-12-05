@@ -114,6 +114,12 @@ type Config struct {
 	at    func(point)
 	// preflighted may change preflight's result, for the statement-cap tests.
 	preflighted func(*preflight.Result)
+	// testWriterPacket lowers the copy writer's max_allowed_packet that the INSERT planner sizes by, so a test splits a
+	// group on a server whose packet holds it (L2). The planner takes the smaller of it and the session's; zero is the
+	// session's. The long-data threshold follows the packet the planner is given, so a test that sets it uses values the
+	// threshold does not move, such as integers, as TestMySQLCopyRollbackOnLateSubInsertFailure does. No configuration,
+	// flag or environment sets it.
+	testWriterPacket uint64
 }
 
 // point is a place in a batch where a crash leaves distinct durable state (spec §10).

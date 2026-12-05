@@ -133,6 +133,9 @@ preflight.
   lock's session sets for its wait. Reading `performance_schema.metadata_locks` (the upgrade
   check in [README_UPGRADING_3_0.md](README_UPGRADING_3_0.md#moving-from-30-alpha0)) needs `SELECT` on
   `performance_schema`: run it as a DBA account, not as GoArchive's.
+- **The SELECT budget needs no privilege.** Each connection's `max_execution_time`, the endpoint's
+  [`max_execution_time`](README_CONFIGURATION.md#source--destination) or `0` on a gate monitor, is set in
+  the one `SET` every connection runs, and a session may set its own value without a grant.
 - **The session character set needs no privilege.** The `SET NAMES` every connection runs, and
   the read of its result ([`SESSION_CHARSET_CHECK`](README_VALIDATION.md#session_charset_check)),
   are session statements any account may run.

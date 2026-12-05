@@ -95,6 +95,15 @@ func (c *Config) validateDatabase(prefix string, db *DatabaseConfig) ValidationE
 		})
 	}
 
+	// MySQL's own range for max_execution_time (MXE-1). The decoder has already refused a value
+	// that is not an integer.
+	if db.MaxExecutionTime < 0 || db.MaxExecutionTime > maxExecutionTimeLimit {
+		errors = append(errors, ValidationError{
+			Field:   prefix + ".max_execution_time",
+			Message: fmt.Sprintf("must be between 0 and %d milliseconds", int64(maxExecutionTimeLimit)),
+		})
+	}
+
 	// job_schema is destination-only: on the source it is refused, not ignored (CFG-1).
 	if prefix == "source" && db.JobSchema != "" {
 		errors = append(errors, ValidationError{
@@ -460,9 +469,9 @@ func (c *Config) validateSafety() ValidationErrors {
 func validateLoggingConfig(lc LoggingConfig, prefix string) ValidationErrors {
 	var errors ValidationErrors
 
-	// An empty value is accepted: in the global block an empty level means info and an empty format
-	// text (an omitted key keeps the default, json); in a job's block an empty value means the global
-	// block's. Only a non-empty one is judged, by the rule the --log-level and --log-format flags share.
+	// An empty level, format or output is accepted and means the key is left out: in the global block
+	// the default (Normalize fills it: info, json, stdout), in a job's block the global block's value.
+	// Only a non-empty one is judged, by the rule the --log-level and --log-format flags share.
 	if lc.Level != "" && ValidateLogLevel(lc.Level) != nil {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".level",

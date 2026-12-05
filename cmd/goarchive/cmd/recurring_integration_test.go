@@ -112,8 +112,9 @@ func TestMySQLRecurringRoot(t *testing.T) {
 		}
 	})
 	// MySQL does not escape the value in its duplicate-entry message (final review R2). The key
-	// fills CHAR(36), so the message is the same under PAD_CHAR_TO_FULL_LENGTH (matrix row
-	// sql_mode_pad_char), where MySQL reports a shorter value padded with spaces.
+	// fills CHAR(36), so the message would be the same under PAD_CHAR_TO_FULL_LENGTH, where MySQL
+	// reports a shorter value padded with spaces; with the mode on both servers this CHAR-key job
+	// is now refused (PAD_CHAR_KEY_CHECK, PAD-1), and the matrix row sql_mode_pad_char expects it.
 	t.Run("purge, a quoted root", func(t *testing.T) {
 		const quoted = "O'Reilly-0000-0000-0000-000000000000"
 		f := orderFixture(t, "recur_quote")
@@ -127,6 +128,13 @@ func TestMySQLRecurringRoot(t *testing.T) {
 		recurring(t, err, jobspec.Purge, quoted)
 		if !strings.Contains(err.Error(), "the root '"+quoted+"' is already completed") {
 			t.Errorf("the message does not name %s: %v", quoted, err)
+		}
+		// One engine prefix (GR-C3-1): the batch's own, not its cause's as well.
+		if !strings.HasPrefix(err.Error(), "engine: batch 1: ") {
+			t.Errorf("the message does not begin with the batch: %v", err)
+		}
+		if n := strings.Count(err.Error(), "engine: "); n != 1 {
+			t.Errorf("the message holds \"engine: \" %d times, want once: %v", n, err)
 		}
 	})
 	// A 1062 on another unique key of the log is no recurrence, even with the run contract kept: an

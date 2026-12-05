@@ -443,6 +443,11 @@ GoArchive does not set either value: it is the server's or the account's setting
 caught up; the next run recovers what the log holds.
 ```
 
+**A SELECT that ran out of time is not a held statement.** A read that runs past its endpoint's
+[`max_execution_time`](README_CONFIGURATION.md#source--destination) ends with MySQL error 3024, not 3781 or 3797,
+and the run's diagnostic names the configured budget instead of either message above
+([A read that runs out of time](README_OPERATIONS.md#a-read-that-runs-out-of-time)).
+
 **Stopping a held run.** The first stop (a `SIGINT` or `SIGTERM`, or the socket's `stop`) is accepted and
 logged as `Stop requested`, but it takes effect at the next batch boundary, and a held statement never
 reaches one: the statement stays held. What ends it:
@@ -480,7 +485,7 @@ limit (no plugin, or not `ACTIVE`) leaves the error as MySQL sent it.
 the same error. So the message says what the run saw and no more:
 
 ```text
-engine: batch 7: engine: delete from order_items: the commit failed with MySQL error 3100 (replication
+engine: batch 7: delete from order_items: the commit failed with MySQL error 3100 (replication
 hook 'before_commit') on the source, which was an ONLINE member of Group Replication group 8a94f357-…
 when the run started. Group Replication refuses a transaction larger than
 group_replication_transaction_size_limit, which was 150000000 bytes on this server when the run started.
@@ -502,7 +507,7 @@ transaction of a few large rows meets 3100; one of many small rows meets 3231 fi
 cause and the remedy, which is unconditional, a limit of 0 included:
 
 ```text
-engine: batch 7: engine: delete from order_items: the statement failed with MySQL error 3231 on the source,
+engine: batch 7: delete from order_items: the statement failed with MySQL error 3231 on the source,
 which was an ONLINE member of Group Replication group 8a94f357-… when the run started. MySQL refused it
 because the transaction's write set exceeded a limit. Group Replication bounds a transaction's write set by
 group_replication_transaction_size_limit, which was 65536 bytes on this server when the run started. The write

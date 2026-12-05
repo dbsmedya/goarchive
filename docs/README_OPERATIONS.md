@@ -186,7 +186,7 @@ and an error always reaches stderr.
 
 | Stream | Carries |
 |---|---|
-| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (or empty). |
+| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (the default). |
 | stderr | Every error; the `WARNING:` banners; with `--progress` and a log file, the warnings and errors (as `level` keeps them) and live events. The log, when `logging.output` is `stderr`. |
 | log | Every entry, in its `format`, at its `level`. A log file is the run's record. |
 
@@ -433,22 +433,37 @@ accepted and counted in the run report; the source originals may then be deleted
 One INSERT carries at most as many rows as the session keeps warnings for (`max_error_count`,
 1024 by default), and within MySQL's 65,535 placeholders, so every condition can be read back: a
 5,000-row chunk of a 13-column table becomes INSERTs of 1024, 1024, 1024, 1024 and 904 rows in
-the same transaction. Each copy reads the session's `sql_notes`, `sql_mode` and
-`max_error_count` first and refuses facts it cannot prove. DATE, DATETIME and TIMESTAMP values
-are read and copied as SQL text, never normalized.
+the same transaction, when each fits the packet (below). Each copy reads the session's `sql_notes`,
+`sql_mode`, `max_error_count` and `max_allowed_packet` first and refuses facts it cannot prove.
+DATE, DATETIME and TIMESTAMP values are read and copied as SQL text, never normalized.
 
 Every key-addressed statement (copy read, verification, discovery, delete chunk) is checked the
 same way for warning 3170, the range optimizer's fall-back to a full scan: it fails the batch,
 and so does a session that kept fewer warnings than the statement raised, since the 3170 could
 be among the rest.
 
+An INSERT must also fit the destination's `max_allowed_packet`, as its statement text and as its
+values. The driver sends a long value on its own, as long data, and every other value inline, so
+many short values can make one INSERT larger than the packet. The copy sizes each INSERT by those
+bytes, against its connection's `max_allowed_packet` and, unless preflight's policy was skipped,
+the destination's value preflight read, and cuts a group of rows that does not fit into INSERTs
+that do; a group that fits stays one INSERT. The INSERTs of a cut group run in the batch's one
+destination transaction, each followed by the read of its conditions: the transaction is no
+smaller, so a Group Replication transaction size limit applies as before.
+
 One value larger than the destination's `max_allowed_packet` cannot be sent: its batch fails, and
 nothing of the batch is logged or deleted. The error names the table, the column and the size of
-the value. Raise `max_allowed_packet` on the destination above that size, then rerun. An INSERT
-whose values together exceed the packet can be refused whole even though each value fits; then the
-error asks for a larger `max_allowed_packet` or a lower `batch_size`.
+the value. Raise `max_allowed_packet` on the destination above that size, then rerun. When the copy
+finds no INSERT it can send, for one row whose values go inline and exceed the packet, or rarely
+for rows of very different widths at a small packet, the batch fails the same way and the error
+names the table: raise `max_allowed_packet` on the destination, then reconnect and rerun, as a
+session keeps the value it connected with. A lower `batch_size` may not help: one row can need more
+bytes than two.
 
-Source and destination SQL modes need not match. To accept legacy temporal values, a DBA can set
+Source and destination SQL modes need not match, with one exception: `PAD_CHAR_TO_FULL_LENGTH` must be on for
+both data connections or off for both ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)),
+and with it on for both, a job may not address rows by a `CHAR` column
+([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check)). To accept legacy temporal values, a DBA can set
 the destination's global `sql_mode` (or an `init_connect` policy) for new sessions, then restart
 the job; this affects other applications on that server. GoArchive appends
 `NO_AUTO_VALUE_ON_ZERO` to the inherited mode and never changes a global.
@@ -464,17 +479,53 @@ the next run's [recovery](#crash-recovery) finishes the batch once the setting o
 The two lock sessions, which the run holds throughout, keep the value they started with; a
 delete chunk takes a pool session like any other.
 
+### `max_execution_time` during a run
+
+Every source and destination session takes its endpoint's
+[`max_execution_time`](README_CONFIGURATION.md#source--destination), `0` (no limit) unless the file sets one; the
+two lock sessions take it too. The replication gate's monitor sessions and the session that waits for the tracking
+schema's creation lock run at `0` whatever the file sets. Only session values change, and setting a session's own
+`max_execution_time` needs no privilege beyond the [documented grants](README_PERMISSIONS.md). The driver's first
+read on a new connection, `SELECT @@max_allowed_packet`, runs before the value is set, under the server's global
+([What a new connection sends](#what-a-new-connection-sends)).
+
+#### A read that runs out of time
+
+With a budget set, MySQL ends a read-only SELECT that runs longer with error 3024 (HY000), and the command stops with
+exit code 1. The error keeps MySQL's text, names the read it ended (`engine: root fetch on r`, for example), and adds
+the budget the file configured for the server that ran it once, for example
+`(configured source.max_execution_time=1000 ms)`. An error that did not record its server names both values, source
+first; a gate monitor's names its fixed `0`; a connection that failed while it opened adds that the driver's first read
+runs under the server's global. The command's diagnostic, a run's closing
+log entry (the statement's own error stays in the entry's `cause` field) and `validate`'s `FAILED:` line for the job
+show the same text.
+
+A read that fails is evidence of nothing, so nothing is deleted on it. A copy or verification read that fails rolls
+back the batch's open copy transaction. Earlier batches and delete chunks stay committed and are counted in the run's
+report, and the next run's [recovery](#crash-recovery) finishes the roots the log holds. The same read runs out of
+time again at the same budget: before you lower a budget, run `dry-run` and read its plans. Its exact count is a
+SELECT too, so it can run out of time before the plans print.
+
+When a run finds its job lock or a source table lock held, it reads the holder's connection id with one more
+SELECT. If that read runs out of time, the run is refused all the same, with exit code 4, and the message says the
+lock was held, or the table in use, a moment ago, without a connection id.
+
 ### What a new connection sends
 
 Every new source and destination connection, at startup or opened later by its pool, is proved before the pool hands it
 out: the driver's three statements (`max_allowed_packet`, `SET NAMES` and the one `SET` of the session pins), the
-reads of [`max_error_count`](#max_error_count-during-a-run) and of the session's character set, and the library's reads of
+reads of [`max_error_count`](#max_error_count-during-a-run), of the session's character set and of its `sql_mode`
+([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)), and the library's reads of
 the Group Replication plugin's state and the session's `group_replication_consistency`
-([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)). Measured on MySQL 8.4.13, a new connection
-to a server without the plugin sends **nine** statements, four of them the last reads, which cost a small read each and
-touch no table of the job; to a server whose plugin is `ACTIVE`, eight, and twelve when the session was `EVENTUAL` and is
-set to `BEFORE_ON_PRIMARY_FAILOVER`. Replica connections are pinned and not checked. Pools retire a connection after 10
-minutes, so a long run opens a replacement now and then and each pays the same.
+([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)). A new connection to a server without the
+plugin sends **ten** statements (measured on Percona Server 8.4.11), four of them the last reads, which cost a small
+read each and touch no table of the job; to a server whose plugin is `ACTIVE`, nine, and thirteen when the session was
+`EVENTUAL` and is set to `BEFORE_ON_PRIMARY_FAILOVER` (both measured on the primary of a MySQL 8.4.13 group). Replica
+connections are pinned and not checked. Pools retire a connection after 10 minutes, so a long run opens a replacement
+now and then and each pays the same. The
+[`max_execution_time`](#max_execution_time-during-a-run) pin is one more setting in the pins' one `SET`, so it adds no
+statement to these counts; the first statement, the `max_allowed_packet` read, runs before the pins, under the
+server's global `max_execution_time`.
 
 ---
 
@@ -655,6 +706,35 @@ other job sharing the tables runs.
 
 A root gone from both the source and the destination exists on neither server; recovery warns,
 naming it, and finishes the page.
+
+### Changing `PAD_CHAR_TO_FULL_LENGTH` with unfinished work
+
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check) and
+[`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check) refuse a job before it takes its locks, attaches to
+its log or replays it, so a refused job changes nothing in the database (its control socket may already be open,
+and its log lines written). Neither can tell whether the job has unfinished work: preflight does not read the log.
+
+The log does not record the setting it was written under. Its key columns have the root key's own types
+([`archiver_job_log_<id>`](README_JOBS_SCHEMA.md#archiver_job_log_id)), so a logged `CHAR` key reads back as the
+current session returns it: padded to the column's width with the mode on, without the padding with it off. Measured
+on jobs that a GoArchive without these checks left unfinished with the mode on both servers, started again with it off
+on both:
+
+| Unfinished work | What the next run did |
+|---|---|
+| Archive and purge, a `CHAR(8)` key and a `CHAR(8)` relation column, under a NO PAD and a PAD SPACE collation | Recovery finished both logged roots and the run found no new one; both servers as a clean run leaves them |
+| Archive whose copy had committed, a `CHAR(8)` parent key and a `CHAR(12)` child `foreign_key` with an `ON DELETE CASCADE` | The copy had missed the children. Recovery found them, saw that the destination did not hold them, and stopped before any delete, naming them; nothing was lost |
+| Purge whose `where` selects other rows without the mode | Recovery finished its one logged root; the run then selected a root the `where` had not matched before, and deleted its tree |
+
+These are three cases, not a rule for every job: a destructive job resumes straight into whatever its `where` then
+selects. Before changing the setting of a server that a job with unfinished work uses:
+
+1. Reconcile the job's logged roots and their children on both servers.
+2. Where children could have been missed (an archive of `CHAR` keys with the mode on both servers, before this check
+   existed), compare the archive with an independent copy of the source from before the run: the log records roots,
+   not how many children each had.
+3. Before resuming a destructive job under the other setting, review every root its `where` then selects.
+   [`dry-run`](#commands) prints the count and the first batch only, and does not replay the log.
 
 ### Graceful shutdown
 

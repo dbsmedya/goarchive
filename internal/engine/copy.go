@@ -72,7 +72,7 @@ func (r *run) copy(ctx context.Context, src queryer, t *tree, st tracking.Status
 			r.progress.at("copy", n.Table)
 			rows, err := r.read(ctx, src, n.Table, chunk)
 			if err != nil {
-				return err
+				return onSource(err)
 			}
 			if err := r.insert(ctx, tx, session, n.Table, rows, accepted); err != nil {
 				return err
@@ -207,15 +207,34 @@ func (r *run) read(ctx context.Context, src queryer, table string, chunk []key.K
 }
 
 // insert writes rows with strict multi-row INSERTs inside tx, and reads each statement's
-// conditions back on tx (INSERT diagnostics).
+// conditions back on tx (INSERT diagnostics). Every value is converted once, as the driver
+// converts it, and every INSERT is planned before the first runs: a group of rows within the
+// placeholder and condition limits is one INSERT when it fits the writer's max_allowed_packet,
+// and is cut into INSERTs by bytes when it does not (L2). A value that cannot be converted, or
+// an INSERT that cannot be sent, fails the call before any of its INSERTs.
 func (r *run) insert(ctx context.Context, tx *sql.Tx, session diagnosticSession, table string, rows [][]any, accepted map[string]map[uint16]uint64) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	cols := r.meta[table].Names
-	per := insertRows(len(rows), len(cols), session.MaxErrorCount)
-	for off := 0; off < len(rows); off += per {
-		part := rows[off:min(off+per, len(rows))]
+	norm, err := normalizeRows(table, cols, rows)
+	if err != nil {
+		return err
+	}
+	writer := session.MaxAllowedPacket
+	if p := r.cfg.testWriterPacket; p > 0 {
+		writer = min(writer, p)
+	}
+	var parts [][][]any
+	per := insertRows(len(norm), len(cols), session.MaxErrorCount)
+	for off := 0; off < len(norm); off += per {
+		pieces, err := planInsertChunks(table, cols, norm[off:min(off+per, len(norm))], r.dstPacket, writer)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, pieces...)
+	}
+	for _, part := range parts {
 		args := make([]any, 0, len(part)*len(cols))
 		for _, row := range part {
 			args = append(args, row...)

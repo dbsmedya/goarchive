@@ -125,7 +125,7 @@ func (s *Store) readJob(ctx context.Context, name string) (jobRow, error) {
 		return r, err
 	}
 	if err != nil {
-		return r, fmt.Errorf("tracking: read job %q: %w", name, err)
+		return r, onDestination(fmt.Errorf("tracking: read job %q: %w", name, err))
 	}
 	return r, nil
 }
@@ -173,7 +173,7 @@ func (s *Store) logSpec(ctx context.Context, j *Job) (validations.TableSpec, err
 	name, _ := s.logTable(j.ID)
 	spec, err := s.facts.TableSpec(ctx, name)
 	if err != nil {
-		return spec, fmt.Errorf("tracking: read the log %s.%s: %w", s.schema, name, err)
+		return spec, onDestination(fmt.Errorf("tracking: read the log %s.%s: %w", s.schema, name, err))
 	}
 	return spec, nil
 }
@@ -233,7 +233,7 @@ func (s *Store) register(ctx context.Context, j *Job, root key.Def) error {
 	case err == nil:
 		return leftoverLog(j, "it holds rows")
 	case !errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err)
+		return onDestination(fmt.Errorf("tracking: read the log of job %q: %w", j.Name, err))
 	}
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET root_key_columns = ? WHERE id = ?", s.jobTable),
 		encodeKeyColumns(root.Names()), j.ID); err != nil {

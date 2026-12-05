@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/dbsmedya/goarchive/v3/internal/config"
 )
 
 // fenceServer is a driver connection that answers the statements of the connector's session checks and of the library's
@@ -17,7 +20,8 @@ import (
 //
 // The model: plugin is the server's Group Replication plugin ("" for none; "ACTIVE" makes the group-name row come back;
 // any other status is listed by information_schema.PLUGINS); session and global are group_replication_consistency, with a
-// flag that the server returned the row at all.
+// flag that the server returned the row at all; sqlMode is the session's sql_mode, which the connector reads for the PAD
+// bit (PAD-1), and sqlModeRows, when set, is the reply to that read instead.
 type fenceServer struct {
 	mu sync.Mutex
 
@@ -26,6 +30,8 @@ type fenceServer struct {
 	sessionKnown bool
 	global       string
 	globalKnown  bool
+	sqlMode      string
+	sqlModeRows  driver.Rows
 
 	// failures, by a substring of the statement: the error the statement returns.
 	failQuery map[string]error
@@ -145,6 +151,11 @@ func (s *fenceServer) QueryContext(ctx context.Context, query string, _ []driver
 		}
 	}
 	switch {
+	case strings.Contains(query, "@@SESSION.sql_mode"):
+		if s.sqlModeRows != nil {
+			return s.sqlModeRows, nil
+		}
+		return rowsOf([]string{"@@SESSION.sql_mode"}, [][]driver.Value{{[]byte(s.sqlMode)}}), nil
 	case strings.Contains(query, "@@SESSION.max_error_count"):
 		return rowsOf([]string{"@@SESSION.max_error_count"}, [][]driver.Value{{uint64(1024)}}), nil
 	case strings.Contains(query, "@@character_set_client"):
@@ -214,3 +225,24 @@ func (c *modelConnector) Connect(context.Context) (driver.Conn, error) {
 }
 
 func (c *modelConnector) Driver() driver.Driver { return nil }
+
+// dataConnector is the connector poolConnector builds for a source or destination pool at addr, with its driver
+// connector replaced by inner: the per-connection checks, and whatever the pool keeps for them, exactly as production
+// makes them, over a model server. inner replaces the opening connector too, which marks only a real driver's
+// error 3024 (MXE-1), so the pool's role is EndpointUnknown.
+func dataConnector(inner driver.Connector, addr string) warningsConnector {
+	mc, err := dsnConfig(&config.DatabaseConfig{Host: "127.0.0.1", Port: 3306, User: "u", Database: "d"}, nil)
+	if err != nil {
+		panic(err)
+	}
+	c, err := poolConnector(mc, addr, EndpointUnknown, true)
+	if err != nil {
+		panic(err)
+	}
+	w, ok := c.(warningsConnector)
+	if !ok {
+		panic(fmt.Sprintf("poolConnector built a %T for a data pool", c))
+	}
+	w.Connector = inner
+	return w
+}

@@ -19,6 +19,9 @@ a 3.0 prerelease: read [Upgrading to 3.0](README_UPGRADING_3_0.md) first.
   - [A row left unconverted](#a-row-left-unconverted)
   - [The upgrade is one way](#the-upgrade-is-one-way)
 - [Configuration and flag changes](#configuration-and-flag-changes)
+- [`PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran](#pad_char_to_full_length-jobs-refused-that-30-ran)
+- [`CHAR` and `VARCHAR` relation columns: jobs refused that 3.0 ran](#char-and-varchar-relation-columns-jobs-refused-that-30-ran)
+- [Copy INSERTs sized by bytes](#copy-inserts-sized-by-bytes)
 
 ---
 
@@ -162,7 +165,9 @@ release belong to that release, so run that release, and do not drop them.
 
 Three inputs are refused by 3.1 earlier or more strictly than by 3.0: two that 3.0 accepted without
 honouring them, and a pool that 3.0 refused only when a run started. Each can stop a file or a
-command line that 3.0 let through, and each refusal names the setting and the way out.
+command line that 3.0 let through, and each refusal names the setting and the way out. Two more
+items are not refusals: a value 3.1 accepts as 3.0 did but reads differently, and a server global 3.1
+no longer inherits.
 
 - **A non-empty `source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
   the tracking tables live on the destination server. Remove it, and set
@@ -170,11 +175,95 @@ command line that 3.0 let through, and each refusal names the setting and the wa
   was meant to be.
 - **An unknown `--log-level` or `--log-format` value** is a usage error (exit 2) on every command.
   3.0 fell back to `info` or `text`. A flag given with an empty value (`--log-level=`) is refused
-  too: leave the flag out instead. In the file an empty value is still accepted: an empty
-  `logging.level` means `info`; an empty global `logging.format` means `text` (leaving the key out
-  gives the default, `json`); an empty `logging.format` in a job's block means the global block's
-  value.
+  too: leave the flag out instead. In the file an empty `logging.level`, `logging.format` or
+  `logging.output` is still accepted, and is the same as leaving the key out.
+- **An empty global `logging.format`** (`format: ""`) now gives the default, `json`, where 3.0 gave
+  `text`. Write `format: text` to keep text.
 - **A pool too small for a run**, `source.max_connections: 1` or `destination.max_connections: 1`
   or `2`, is refused when the file loads (exit 2), so `validate` and `dry-run` refuse it too. 3.0
   refused it only when a run started (exit 1). `0` still means the default
   ([`max_connections`](README_CONFIGURATION.md#source--destination)).
+- **A server's global `max_execution_time`** no longer reaches GoArchive's source and destination
+  sessions. 3.0 inherited it, so a global SELECT budget could end a long discovery, copy or
+  verification read with MySQL error 3024. 3.1 sets every source and destination session to its
+  endpoint's [`max_execution_time`](README_CONFIGURATION.md#source--destination), which is `0`, no
+  limit, in a file that does not set it. To keep a budget, set `source.max_execution_time` or
+  `destination.max_execution_time`, in milliseconds.
+
+---
+
+## `PAD_CHAR_TO_FULL_LENGTH`: jobs refused that 3.0 ran
+
+With `PAD_CHAR_TO_FULL_LENGTH` in a session's `sql_mode`, MySQL returns a `CHAR` value padded with spaces to the
+column's width, and GoArchive binds the bytes it reads back as keys. 3.1 refuses two kinds of job that 3.0 and the
+earlier 3.1 alphas ran, for every job type and under
+`--skip-dangerously-validate-preflight-allow-experimental` too:
+
+- **A pair whose data connections differ**, the mode on one server and not the other
+  ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](README_VALIDATION.md#pad_char_to_full_length_check)), whatever the job's columns,
+  so a job that 3.0 ran to the end on such a pair, a purge with integer keys for one, is refused now too. (Under
+  `sha256` verification, the default, an archive or copy-only that copied a `CHAR` value on such a pair failed in 3.0
+  at its verification.) A connection a run opens later is refused too when its setting differs from the earlier
+  connections to its server.
+- **A job that addresses rows by a `CHAR` column with the mode on both servers**
+  ([`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check)): a `CHAR` column of a primary key or of a relation,
+  on the source, and for archive and copy-only the destination's columns of those names and its own primary key.
+
+**What 3.0 and the earlier 3.1 alphas could lose without an error**, on a pair with the mode on both servers: with a `CHAR(8)` parent key, a
+`CHAR(12)` child `foreign_key` and a NO PAD collation (`utf8mb4_0900_ai_ci`), an archive found no children, and the
+parent's delete let an `ON DELETE CASCADE` remove them uncopied; with a `VARCHAR` parent key and a `CHAR` child
+`foreign_key`, the children were left on the source; and a root whose `CHAR` key sorts below the padded key before
+it (measured: `'a'` followed by a tab, after `'a'`) was skipped, in an archive and a purge alike. Each run
+reported success. If such a job ran, compare its archive with an independent copy of the source from before the run:
+the log records roots, not how many children each had.
+
+Turning the mode off for both data connections lets such a job run, but changes which rows a `where` over `CHAR`
+columns selects, and a job with unfinished work resumes under the new setting: first read
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work),
+which says how to reconcile the logged roots and what to review before a destructive job resumes.
+
+---
+
+## `CHAR` and `VARCHAR` relation columns: jobs refused that 3.0 ran
+
+3.1 refuses a relation whose `foreign_key` column is a `CHAR` and the parent key column it references a `VARCHAR`,
+or the reverse, at any level of the tree and any position of a composite relation
+([`RELATION_KEY_CHECK`](README_VALIDATION.md#relation_key_check)). It refuses it for every job type, in every
+collation and whatever the SQL mode, and under `--skip-dangerously-validate-preflight-allow-experimental` too. 3.0
+and the earlier 3.1 alphas ran such a job.
+
+**What they could do with it**, with the SQL modes at their defaults and a NO PAD collation (the `utf8mb4` collations
+with `0900` in their name, the default `utf8mb4_0900_ai_ci` among them): InnoDB holds the foreign key on the `CHAR`
+value's padded bytes, while the server returns that value without its padding and the collation counts trailing
+spaces, so discovery missed every child linked by a value shorter than the `CHAR` column's width. An archive or a
+purge then deleted those children uncopied through `ON DELETE CASCADE`, or detached them on the source through
+`ON DELETE SET NULL`; a copy-only left them out of the copy. With a `VARCHAR`
+parent key and a `CHAR` child `foreign_key` under `ON DELETE RESTRICT`, where the parent table held both `'x'` and
+`'x'` padded with spaces, a child of the other parent was moved or deleted. Each of these runs exited 0. Measured on 3.0.0: with a `CHAR(8)` parent key, a
+`VARCHAR(8)` child `foreign_key` and a cascade, an archive of three parents copied one child of three and the cascade
+deleted the other two, as the 3.1 alphas did.
+
+**Checking an archive already made.** `count` and `sha256` verification compare only the rows discovery found, so a
+finished run proves nothing here. Compare the archive's parent-to-child associations with a copy of the source from
+before the run.
+
+This rule is not [`PAD_CHAR_KEY_CHECK`](README_VALIDATION.md#pad_char_key_check), which refuses `CHAR` keys only
+while both data sessions have `PAD_CHAR_TO_FULL_LENGTH` on: a `CHAR` with a `VARCHAR` is refused with the mode off
+too. **Fix:** give both columns one type, `CHAR` or `VARCHAR`, on the source and the destination.
+
+---
+
+## Copy INSERTs sized by bytes
+
+3.1 sizes each copy INSERT by the bytes the driver sends, against the destination's `max_allowed_packet`, and
+splits a group of rows that does not fit, within the batch's one destination transaction
+([INSERT diagnostics and subdivision](README_OPERATIONS.md#insert-diagnostics-and-subdivision)). With the same rows
+and writer settings, 3.1 keeps each copy INSERT that previously fit. It splits common oversized groups, such as many
+short values that the driver sends inline. A mixed-width group at a small packet can still be refused if the copy
+cannot find a split.
+
+The refusal's remedy changed. When no INSERT of a batch can be sent, the error names the table and asks you to raise
+`max_allowed_packet` on the destination, then reconnect and rerun. 3.0 and the earlier 3.1 alphas also offered a lower
+`batch_size`, which may not help: the driver sends a value apart from the INSERT only when it is long for the number
+of values sharing the packet, so one row can need more bytes than two. A single value larger than the packet is
+refused as before, by its column and size.
