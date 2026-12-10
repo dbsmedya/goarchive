@@ -59,10 +59,12 @@ live on the destination server.
 |--------|-------------|---------|
 | `host` | Database host | **required** |
 | `port` | Database port (1–65535) | `3306` |
-| `user` | Username | **required** |
+| `user` | Username | **required** unless `login_path` |
 | `password` | Password | — |
+| `login_path` | A login path of MySQL's login file, which gives `user` and `password` ([Where the user and password come from](#where-the-user-and-password-come-from)). Not with `user`, `password` or `password_file` | — |
+| `password_file` | The absolute path of a file holding the password, for the `user` written in the block ([Where the user and password come from](#where-the-user-and-password-come-from)). Not with `password` or `login_path` | — |
 | `database` | Database name | **required** |
-| `tls` | `disable`, `preferred`, `skip-verify` or `required` | `preferred` |
+| `tls` | `disable`, `preferred`, `skip-verify` or `required` ([TLS and login](#tls-and-login)) | `preferred` |
 | `max_connections` | Max open connections, not negative; `0` means the default. A pool below 2 on the source or 3 on the destination is refused when the file loads, by every command that reads it (`validate` and `dry-run` included): a run needs that many at once | `10` |
 | `max_idle_connections` | Max idle connections, not negative; `0` means the default, and never more than `max_connections` | `5` |
 | `max_execution_time` | The SELECT budget of this endpoint's sessions, in milliseconds, from `0` to `4294967295`: MySQL ends a read-only SELECT that runs longer with error 3024, and the command fails ([A read that runs out of time](README_OPERATIONS.md#a-read-that-runs-out-of-time)). `0` means no limit, whatever the server's global. Read like the file's other whole numbers: `1.5` is 1, and a key with no value, or `null`, is `0`. It holds for every job in the file and is set on each connection as the connection opens: no flag and no [runtime setting](README_RUNTIME_CONTROL.md#runtime-control) changes it | `0` |
@@ -75,6 +77,91 @@ as at any server. Whether it is a member is a fact the server reports, and `vali
 the run's log print what was found ([Group Replication](README_GROUP_REPLICATION.md#what-you-see)).
 What the replication gate watches is declared, not detected: list the members to watch under
 [`replication.servers`](#servers) with `type: group`.
+
+### TLS and login
+
+`tls` sets how the connections to a server are protected. The same four values apply to each
+[`replication.servers`](#servers) entry.
+
+| `tls` | The connection |
+|-------|----------------|
+| `disable` | Plain TCP |
+| `preferred` (default) | TLS when the server offers it, plain TCP when it does not. The server's certificate is not checked |
+| `skip-verify` | Always TLS. The certificate is not checked: the connection is encrypted, but a host that poses as the server is not detected |
+| `required` | Always TLS, with the certificate chain and the host name verified: the certificate must be signed by a CA the machine running GoArchive trusts, and name the host in its subject alternative names |
+
+The account logs in with the authentication plugin the server sets for it; the file has no option
+for it.
+
+- **`caching_sha2_password`**, MySQL's default, works. A login the server has cached sends only a
+  scramble of the password. A full login (the cache is empty, for example after a server restart)
+  sends the password itself: over TLS when the connection has it, otherwise encrypted with the RSA
+  public key the server sends, which is not checked against a key you hold.
+- **`mysql_native_password`** works where the server still offers it (MySQL 8.4 turns it off by
+  default, and 9.x removes it).
+- **`mysql_clear_password`**, used for PAM and LDAP logins, cannot log in, over TLS or not:
+  GoArchive leaves the driver's `AllowCleartextPasswords` option off, and that plugin needs it.
+
+`preferred`, `skip-verify` and a plain connection do not prove the server's identity, so a full
+login can hand the password to a host that poses as the server. On a network you do not trust, use
+`tls: required`.
+
+#### Where the user and password come from
+
+`source`, `destination` and each [`replication.servers`](#servers) entry take their user and
+password from one of three places:
+
+- **The job file:** `user` and `password`.
+- **A login path**, `login_path: <name>`: the user and the password of that login path of MySQL's
+  login file, which `mysql_config_editor` writes. The block holds no `user`, `password` or
+  `password_file`.
+- **A password file**, `password_file: <absolute path>`: the password, read from the file. The
+  block's `user` stays in the job file, and the block holds no `password` or `login_path`.
+
+So one person can write a job file as a template, with `login_path` or `password_file` and no
+password, and another can run it with their own credentials. `host`, `port` and `tls` always come
+from the job file: a login path's own `host`, `port` and `socket` are not used.
+
+GoArchive reads these files when it loads the job file, for every command, and every
+`replication.servers` entry is read, with replication disabled too. A problem is refused (exit 2),
+naming the block and the key:
+
+- **One source per secret.** `login_path` beside `user`, `password` or `password_file`, and
+  `password_file` beside `password`, are refused. The keys are judged after YAML anchors and merge
+  keys (`<<`) apply, and a key counts when it is present, even empty.
+- **An empty `login_path` or `password_file`** is refused, as a template value left unfilled. A
+  `password_file` path must be absolute.
+- **No refusal prints the value of `login_path`, or of a refused `password_file`**, in case a
+  password was left there by mistake.
+
+**The login file** is the one MySQL's clients read: the path in `MYSQL_TEST_LOGIN_FILE` when it is
+set, which must be absolute; otherwise `.mylogin.cnf` in `$HOME`, or `MySQL\.mylogin.cnf` in
+`%APPDATA%` on Windows. On Linux and macOS a file that its group or others can access, or its owner
+can execute, is refused, as MySQL's clients ignore it: give it mode `0600`. Only the named login path
+is read, and it must hold a `user`, not empty, and a `password`; an empty `password` is an empty
+password. The `mysql` client also fills a missing option from `[client]` and `[mysql]`, so a
+`mysql --login-path=<name>` login that works does not prove that the login path holds both: check it
+with `mysql_config_editor print --login-path=<name>`. The file is obfuscated, not encrypted: its key
+is inside it, so anyone who can read the file can decode the password. What protects it is its mode,
+and that the password is not in the job file.
+
+**A password file** holds the password alone, at most 4096 bytes. One final line end, LF or CRLF, is
+removed, as `echo` and secret stores often add one; every other byte is kept, spaces included. A file
+that is empty after that, or holds another line end or a NUL byte, is refused. On Linux and macOS its
+owner may read and write it, its group may only read it, and others get nothing: `0600`, `0400`,
+`0640` and `0440` are accepted, and `0644`, `0444` and `0660` are refused.
+
+Both files are opened through links, and must be regular files.
+
+- **In Docker**, mount the file read-only, readable by the user the container runs as. The image
+  runs as UID 65532, so either the file belongs to that user, or the container runs as you, with
+  `--user "$(id -u):$(id -g)"` ([INSTALL.md](../INSTALL.md#run-the-published-image)). For a login
+  path, also set `MYSQL_TEST_LOGIN_FILE` to the file's absolute path in the container: the image's
+  user has no home directory of its own. The variable does not make a `0600` file readable by
+  another user.
+- **In Kubernetes**, mount the password from a secret volume with `defaultMode: 0440` and the pod's
+  `fsGroup`, and name it with `password_file`. A secret volume's default mode, `0644`, and Docker
+  swarm's `0444` are refused.
 
 ### `job_schema` (destination only)
 
@@ -155,9 +242,11 @@ The 2.0 `replica:` block and `safety.lag_threshold` / `safety.check_interval` ar
 |--------|-------------|---------|
 | `host` | Replica host, without a newline or carriage return | required |
 | `port` | Replica port (1–65535) | `3306` |
-| `user` | Account that reads replication status | required |
+| `user` | Account that reads replication status | required unless `login_path` |
 | `password` | Account password | — |
-| `tls` | `disable`, `preferred`, `skip-verify` or `required` | `preferred` |
+| `login_path` | A login path giving `user` and `password`, as in [`source:` / `destination:`](#source--destination) | — |
+| `password_file` | The absolute path of a file holding the password, as in [`source:` / `destination:`](#source--destination) | — |
+| `tls` | `disable`, `preferred`, `skip-verify` or `required` ([TLS and login](#tls-and-login)) | `preferred` |
 | `type` | `async`, a replica with replication channels, or `group`, a member of a Group Replication group. Any other value is refused, naming both | `async` |
 | `channels` | The replication channels to gate on. **Asynchronous servers only**: a `type: group` server takes none, because a group has no channels to select, and a file that lists some is refused | _(all)_ |
 

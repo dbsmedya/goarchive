@@ -15,6 +15,11 @@ type Config struct {
 	Safety      SafetyConfig      `yaml:"safety"`
 	Logging     LoggingConfig     `yaml:"logging"`
 	Control     ControlConfig     `yaml:"control"`
+
+	// loginPathFailed holds the blocks ("source", "replication.servers[0]") whose login_path
+	// ResolveCredentials refused: their missing user is that refusal's, so validation adds no
+	// second "user is required" (LGP-1).
+	loginPathFailed map[string]bool
 }
 
 // DatabaseConfig represents a MySQL database connection configuration.
@@ -23,7 +28,12 @@ type DatabaseConfig struct {
 	Port     int    `yaml:"port"`
 	User     string `yaml:"user"`
 	Password string `yaml:"password"`
-	Database string `yaml:"database"`
+	// LoginPath and PasswordFile give User and Password from files outside the job file: the
+	// login path of MySQL's login file, or the password from a file beside a written User.
+	// ResolveCredentials reads them when the file loads (LGP-1).
+	LoginPath    string `yaml:"login_path"`
+	PasswordFile string `yaml:"password_file"`
+	Database     string `yaml:"database"`
 	// JobSchema is the schema holding GoArchive's tracking tables
 	// (archiver_job, archiver_job_log_<id>, goarchive_meta). Only the
 	// destination's is used. Empty (default) resolves to
@@ -61,13 +71,16 @@ type ReplicationConfig struct {
 // replication channels of an asynchronous server are gated: an empty slice means all channels, while a
 // slice containing "" means the default (unnamed) channel only. A group server takes no channels.
 type ReplicationServerConfig struct {
-	Host     string   `yaml:"host"`
-	Port     int      `yaml:"port"`
-	User     string   `yaml:"user"`
-	Password string   `yaml:"password"`
-	TLS      string   `yaml:"tls"`
-	Type     string   `yaml:"type"`
-	Channels []string `yaml:"channels"`
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	User     string `yaml:"user"`
+	Password string `yaml:"password"`
+	// LoginPath and PasswordFile are DatabaseConfig's (LGP-1).
+	LoginPath    string   `yaml:"login_path"`
+	PasswordFile string   `yaml:"password_file"`
+	TLS          string   `yaml:"tls"`
+	Type         string   `yaml:"type"`
+	Channels     []string `yaml:"channels"`
 }
 
 // Addr returns the IPv6-safe "host:port" identity used in logs and pairing.

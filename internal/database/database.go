@@ -274,12 +274,15 @@ const waitTimeoutExpression = "CAST(GREATEST(@@GLOBAL.wait_timeout, 28800) AS UN
 // dsnConfig is the driver configuration of cfg's pools: BuildDSN's DSN, parsed as sql.Open
 // parses it, with globals layered under the pins (Global). A DSN the driver cannot parse (a
 // host that validation accepts, such as root@localhost) is marked retryable, as the old
-// connect's connector error was; a refused Global is not.
+// connect's connector error was; a refused Global is not. The user and the password are set
+// back from cfg after the parse: a DSN does not escape them, and the driver splits the user at
+// its first ':', so a user team:reader would reach the server as team (LGP-1).
 func dsnConfig(cfg *config.DatabaseConfig, globals []Global) (*mysql.Config, error) {
 	mc, err := mysql.ParseDSN(BuildDSN(cfg))
 	if err != nil {
 		return nil, &retryableError{err}
 	}
+	mc.User, mc.Passwd = cfg.User, cfg.Password
 	if err := applyGlobals(mc.Params, globals); err != nil {
 		return nil, err
 	}

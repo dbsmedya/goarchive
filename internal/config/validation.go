@@ -51,7 +51,7 @@ func (c *Config) validateDatabase(prefix string, db *DatabaseConfig) ValidationE
 		})
 	}
 
-	if db.User == "" {
+	if db.User == "" && !c.loginPathFailed[prefix] {
 		errors = append(errors, ValidationError{
 			Field:   prefix + ".user",
 			Message: "user is required",
@@ -195,7 +195,7 @@ func (c *Config) validateReplication() ValidationErrors {
 			})
 		}
 
-		if server.User == "" {
+		if server.User == "" && !c.loginPathFailed[prefix] {
 			errors = append(errors, ValidationError{
 				Field:   prefix + ".user",
 				Message: "user is required",

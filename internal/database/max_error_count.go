@@ -179,13 +179,14 @@ func (c warningsConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
-// poolConnector is the connector OpenPool opens a pool on: the driver's own, from mc's DSN
-// exactly as sql.Open would build it, marking a connection MySQL's error 3024 ends while it opens
-// as endpoint's (openingConnector, MXE-1), wrapped in warningsConnector for addr when the pool's
+// poolConnector is the connector OpenPool opens a pool on: the driver's own, from a copy of mc
+// itself (NewConnector), not from its DSN, which a second parse would split again at the user's
+// first ':' (LGP-1). It marks a connection MySQL's error 3024 ends while it opens as endpoint's
+// (openingConnector, MXE-1), and is wrapped in warningsConnector for addr when the pool's
 // statements read warnings and job data (source and destination; replica pools read replica
 // status only, so they are pinned by BuildDSN but not checked).
 func poolConnector(mc *mysql.Config, addr string, endpoint Endpoint, readsWarnings bool) (driver.Connector, error) {
-	connector, err := (mysql.MySQLDriver{}).OpenConnector(mc.FormatDSN())
+	connector, err := mysql.NewConnector(mc)
 	if err != nil {
 		return nil, err
 	}
