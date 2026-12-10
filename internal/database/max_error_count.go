@@ -102,9 +102,10 @@ func ensureMaxErrorCount(ctx context.Context, conn driver.Conn, addr string) err
 	return nil
 }
 
-// readMaxErrorCount runs the probe. The driver returns the variable as uint64 on the text
-// protocol (probe PR-11; packets.go parses an unsigned BIGINT with ParseUint); int64 is
-// accepted too, and any other shape wraps errProbeShape.
+// readMaxErrorCount runs the probe. The variable is an unsigned BIGINT, which the driver
+// returns on the text protocol as int64 from go-sql-driver/mysql v1.11.0 (#1860: packets.go
+// converts a value up to MaxInt64), and as uint64 before it (probe PR-11). Both are
+// accepted, and any other shape wraps errProbeShape.
 func readMaxErrorCount(ctx context.Context, c driver.QueryerContext) (uint64, error) {
 	rows, err := c.QueryContext(ctx, maxErrorCountProbe, nil)
 	if err != nil {

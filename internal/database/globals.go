@@ -24,8 +24,9 @@ import (
 //     would be silently undone. Any other value reaches the session unchanged, as a real
 //     global's would.
 //   - charset and collation are refused: they are the driver's own DSN parameters.
-//   - Any other global is added to the DSN's parameters. The driver sends them in one SET in
-//     map order, so a global must not refer to another one.
+//   - Any other global is added to the DSN's parameters. The driver sends them in one SET,
+//     the DSN's own in the DSN's order and the added ones after them in name order
+//     (go-sql-driver/mysql v1.11.0, #1807). A global still must not refer to another one.
 //   - A name given twice, in any case and even with the same value, is refused (GLB-1): a
 //     server has one value for a global, and the later entry would silently win.
 type Global struct {
