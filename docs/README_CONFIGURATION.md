@@ -131,8 +131,10 @@ naming the block and the key:
   keys (`<<`) apply, and a key counts when it is present, even empty.
 - **An empty `login_path` or `password_file`** is refused, as a template value left unfilled. A
   `password_file` path must be absolute.
-- **No refusal prints the value of `login_path`, or of a refused `password_file`**, in case a
-  password was left there by mistake.
+- **No refusal prints the value of `login_path`**, in case a password was left there by mistake,
+  **nor a `password_file` value that the path rules refuse** (empty, beginning with `~`, or
+  relative). An absolute `password_file` path that cannot be opened, or whose mode is refused, is
+  named in the message.
 
 **The login file** is the one MySQL's clients read: the path in `MYSQL_TEST_LOGIN_FILE` when it is
 set, which must be absolute; otherwise `.mylogin.cnf` in `$HOME`, or `MySQL\.mylogin.cnf` in
@@ -146,7 +148,8 @@ is inside it, so anyone who can read the file can decode the password. What prot
 and that the password is not in the job file.
 
 **A password file** holds the password alone, at most 4096 bytes. One final line end, LF or CRLF, is
-removed, as `echo` and secret stores often add one; every other byte is kept, spaces included. A file
+removed, as `echo` and secret stores often add one; every other byte is kept, spaces included,
+and so is a byte order mark, which some Windows editors write: save the file without one. A file
 that is empty after that, or holds another line end or a NUL byte, is refused. On Linux and macOS its
 owner may read and write it, its group may only read it, and others get nothing: `0600`, `0400`,
 `0640` and `0440` are accepted, and `0644`, `0444` and `0660` are refused.
