@@ -892,3 +892,65 @@ func TestBuildDSNPinsCharset(t *testing.T) {
 		t.Errorf("DSN collation = %q, want utf8mb4_general_ci, the handshake's own (45)", dsn.Collation)
 	}
 }
+
+// credentialPairUser and credentialPairPassword are a user and a password that a DSN cannot carry as written: the
+// driver splits the user at its first ':', and the password holds every DSN delimiter (LGP-1, spec §2, §3.4).
+const (
+	credentialPairUser     = "team:reader"
+	credentialPairPassword = `p@ss/w:rd?x=y\z`
+)
+
+// TestDSNConfigKeepsUserAndPassword: a pool's driver configuration holds the user and the password as configured,
+// although they pass through a DSN on the way.
+func TestDSNConfigKeepsUserAndPassword(t *testing.T) {
+	cfg := &config.DatabaseConfig{Host: "127.0.0.1", Port: 3306, User: credentialPairUser,
+		Password: credentialPairPassword, Database: "db", TLS: "disable"}
+	mc, err := dsnConfig(cfg, nil)
+	if err != nil {
+		t.Fatalf("dsnConfig() error = %v", err)
+	}
+	if mc.User != credentialPairUser || mc.Passwd != credentialPairPassword {
+		t.Errorf("dsnConfig() user = %q, password = %q; want %q, %q", mc.User, mc.Passwd, credentialPairUser,
+			credentialPairPassword)
+	}
+}
+
+// TestPoolConnectorKeepsUserAndPassword: the user and the password reach the driver's connector as configured, with
+// and without the warnings wrapper. A BeforeConnect callback records them and returns a sentinel, so nothing dials:
+// the address is numeric loopback and the context is already canceled, in case the callback were lost.
+func TestPoolConnectorKeepsUserAndPassword(t *testing.T) {
+	sentinel := errors.New("recorded; no connection")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, reads := range []bool{false, true} {
+		cfg := &config.DatabaseConfig{Host: "127.0.0.1", Port: 1, User: credentialPairUser,
+			Password: credentialPairPassword, Database: "db", TLS: "disable"}
+		mc, err := dsnConfig(cfg, nil)
+		if err != nil {
+			t.Fatalf("dsnConfig() error = %v", err)
+		}
+		var user, password string
+		recorded := false
+		if err := mc.Apply(mysql.BeforeConnect(func(_ context.Context, c *mysql.Config) error {
+			user, password, recorded = c.User, c.Passwd, true
+			return sentinel
+		})); err != nil {
+			t.Fatal(err)
+		}
+		connector, err := poolConnector(mc, "127.0.0.1:1", EndpointSource, reads)
+		if err != nil {
+			t.Fatalf("poolConnector(readsWarnings=%v) error = %v", reads, err)
+		}
+		conn, err := connector.Connect(ctx)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if !errors.Is(err, sentinel) {
+			t.Errorf("readsWarnings=%v: Connect() error = %v, want the callback's sentinel", reads, err)
+		}
+		if !recorded || user != credentialPairUser || password != credentialPairPassword {
+			t.Errorf("readsWarnings=%v: the connector got user %q, password %q (recorded %v); want %q, %q",
+				reads, user, password, recorded, credentialPairUser, credentialPairPassword)
+		}
+	}
+}

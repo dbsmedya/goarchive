@@ -72,6 +72,27 @@ func TestListJobsOutput(t *testing.T) {
 	}
 }
 
+// TestListJobsRefusesACredentialSourceWithoutTheSecret (LGP-1, spec §2, §3.3): a migration mistake, the old password
+// kept as the value of password_file, is refused as a load error, exit 2, by the absolute-path rule, and neither
+// stream prints the value.
+func TestListJobsRefusesACredentialSourceWithoutTheSecret(t *testing.T) {
+	const secret = "Syn7hetic-Secr3t-LGP1"
+	yaml := strings.Replace(listConfig, "source:\n  host: h\n  user: u\n", "source:\n  host: h\n  user: u\n  password_file: "+secret+"\n", 1)
+	if yaml == listConfig {
+		t.Fatal("the source block was not found in listConfig")
+	}
+	stdout, stderr, code := mainStreams(t, "list-jobs", "-c", writeConfig(t, yaml))
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2\nstderr: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "source.password_file") || !strings.Contains(stderr, "it must be absolute") {
+		t.Errorf("stderr does not name the absolute-path rule for source.password_file:\n%s", stderr)
+	}
+	if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) {
+		t.Errorf("the refusal prints the secret:\nstdout: %s\nstderr: %s", stdout, stderr)
+	}
+}
+
 // TestListJobsRefusesA2xFile: a 2.x file fails loudly with the upgrade guide (spec §5).
 func TestListJobsRefusesA2xFile(t *testing.T) {
 	old := writeConfig(t, "\nsource:\n  host: h\n  user: u\n  database: s\ndestination:\n  host: h\n  user: u\n  database: d\njobs:\n  j:\n    root_table: t\n    primary_key: id\n    where: \"1=1\"\n")

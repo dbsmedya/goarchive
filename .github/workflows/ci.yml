@@ -110,3 +110,9 @@ jobs:
       # last command's, so a second go test in the step above could hide a failure of the first.
       - name: Control client tests
         run: go test ./cmd/goarchive/cmd/ -run TestControl -count=1 -v
+
+      # The credential files' tests (LGP-1): the login file's %APPDATA% location, a directory refused, and the
+      # reading rules shared with Unix. Windows checks no mode, and opens a file with a plain read-only open. A step of
+      # its own, for the reason above.
+      - name: Credential file tests
+        run: go test ./internal/jobspec/ -run TestCredentials -count=1 -v
