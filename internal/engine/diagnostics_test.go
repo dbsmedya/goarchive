@@ -126,9 +126,10 @@ func TestInsertDiagnosticsUseTransactionSession(t *testing.T) {
 }
 
 // L2: the copy sizes each INSERT by the bytes the driver sends and splits a group that does not fit the writer's
-// max_allowed_packet. The byte counts below are go-sql-driver/mysql v1.10.0's, measured on 8.0.46, 8.4.13 and 9.7.4
-// (plan §1): a COM_STMT_PREPARE of 1+len(text), and a COM_STMT_EXECUTE of 11 + (p+7)/8 + 2p bytes for p parameters plus
-// each inline value; a value of at least max(wireMax/(p+1), 64) bytes goes as long data instead.
+// max_allowed_packet. The byte counts below were measured with go-sql-driver/mysql v1.10.0 on 8.0.46, 8.4.13 and
+// 9.7.4 (plan §1), and v1.11.0 builds the same packets (source comparison, DRV-1): a COM_STMT_PREPARE of
+// 1+len(text), and a COM_STMT_EXECUTE of 11 + (p+7)/8 + 2p bytes for p parameters plus each inline value; a value of
+// at least max(wireMax/(p+1), 64) bytes goes as long data instead.
 
 // columnNames is n columns: id, then c1 … c(n-1).
 func columnNames(n int) []string {
