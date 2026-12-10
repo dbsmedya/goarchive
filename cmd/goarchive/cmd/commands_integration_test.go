@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -251,6 +252,63 @@ func TestMySQLValidateCommand(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "archive_orders") {
 		t.Errorf("validate archive_orders without destination tables = %v\n%s", err, out)
 	}
+}
+
+// TestMySQLValidateTakesCredentialsFromFiles (LGP-1, spec §3.5): validate connects with credentials read from files.
+// The source's user and password come from a login path, the destination's password from a password file beside
+// its user, and an enabled replica entry's from a second login path. Both login paths hold a wrong host and port,
+// which goarchive does not use: the YAML's address is the one it connects to.
+func TestMySQLValidateTakesCredentialsFromFiles(t *testing.T) {
+	f := newFixture(t, "credfiles", orderJobs)
+	mustExec(t, f.src, orderDDL...)
+	mustExec(t, f.dst, orderDDL...)
+	ss, ds := serverFor(t, "TEST_SOURCE"), serverFor(t, "TEST_DEST")
+
+	dir := t.TempDir()
+	loginFile := filepath.Join(dir, "mylogin.cnf")
+	if err := testestate.WriteLoginFile(loginFile, loginPath("ga_src", ss)+loginPath("ga_rep", ds)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MYSQL_TEST_LOGIN_FILE", loginFile)
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte(ds.pass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(passwordFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := mustRead(t, f.config)
+	for _, r := range []struct{ old, new string }{
+		{fmt.Sprintf("source:\n  host: %s\n  port: %d\n  user: %s\n  password: %q\n", ss.host, ss.port, ss.user, ss.pass),
+			fmt.Sprintf("source:\n  host: %s\n  port: %d\n  login_path: ga_src\n", ss.host, ss.port)},
+		{fmt.Sprintf("destination:\n  host: %s\n  port: %d\n  user: %s\n  password: %q\n", ds.host, ds.port, ds.user, ds.pass),
+			fmt.Sprintf("destination:\n  host: %s\n  port: %d\n  user: %s\n  password_file: %q\n", ds.host, ds.port, ds.user, passwordFile)},
+		{"jobs:\n", fmt.Sprintf("replication:\n  enabled: true\n  servers:\n    - host: %s\n      port: %d\n      login_path: ga_rep\n"+
+			"      tls: disable\n      type: async\njobs:\n", ds.host, ds.port)},
+	} {
+		if strings.Count(cfg, r.old) != 1 {
+			t.Fatalf("the fixture's config does not hold %q once:\n%s", r.old, cfg)
+		}
+		cfg = strings.Replace(cfg, r.old, r.new, 1)
+	}
+	if strings.Contains(cfg, "password:") {
+		t.Fatalf("a password is still in the config:\n%s", cfg)
+	}
+	if err := os.WriteFile(f.config, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := execute(t, "validate", "-c", f.config, "--job", "archive_orders"); err != nil {
+		t.Errorf("validate with credentials from files: %v\n%s", err, out)
+	}
+}
+
+// loginPath is a login path holding s's user and password, written as MySQL's reader unescapes it, and a host and
+// port that reach no server.
+func loginPath(name string, s server) string {
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s.pass)
+	return fmt.Sprintf("[%s]\nuser = %s\npassword = \"%s\"\nhost = 192.0.2.1\nport = 1\n", name, s.user, quoted)
 }
 
 // TestMySQLDryRunCommand (spec §7.2): dry-run changes nothing and creates no tracking table.

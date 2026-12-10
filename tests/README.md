@@ -570,7 +570,9 @@ Windows**, `.github/workflows/ci.yml`): a release ships a Windows binary, where 
 behaves differently. The same Windows step, **Logger and control tests**, runs the control socket's
 platform tests too (`internal/control`, `internal/controlpath`, with `-v` so that what the platform
 probes saw is in the log): the file lock, the identity of a socket file, a stale socket, the path
-limit, the home lookup, and how a connect and a close behave.
+limit, the home lookup, and how a connect and a close behave. A step of its own, **Credential file
+tests**, runs `internal/jobspec`'s `TestCredentials` tests: the login file's `%APPDATA%` location, a
+directory refused as a credential file, and the reading rules shared with Linux and macOS.
 
 The Windows job runs on every CI run for `main`. On a pull request into `dev/goarchive-3.1` it runs
 only when the change touches anything under `cmd/` or `internal/`, `go.mod`, `go.sum` or `ci.yml`
@@ -1179,8 +1181,8 @@ named below skips nothing: L4 (uid 0 and another uid, in both directions) and L5
 ### GitHub Windows
 
 The CI job *Logger on Windows* (`.github/workflows/ci.yml`): `./internal/logger`, `./internal/control/...`
-and `./internal/controlpath`, then `cmd/goarchive/cmd`'s `TestControl` tests. These skips were read
-from the job's log.
+and `./internal/controlpath`, then `cmd/goarchive/cmd`'s `TestControl` tests, then `internal/jobspec`'s
+`TestCredentials` tests. These skips were read from the job's log.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|

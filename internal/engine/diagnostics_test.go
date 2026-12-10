@@ -126,9 +126,10 @@ func TestInsertDiagnosticsUseTransactionSession(t *testing.T) {
 }
 
 // L2: the copy sizes each INSERT by the bytes the driver sends and splits a group that does not fit the writer's
-// max_allowed_packet. The byte counts below are go-sql-driver/mysql v1.10.0's, measured on 8.0.46, 8.4.13 and 9.7.4
-// (plan §1): a COM_STMT_PREPARE of 1+len(text), and a COM_STMT_EXECUTE of 11 + (p+7)/8 + 2p bytes for p parameters plus
-// each inline value; a value of at least max(wireMax/(p+1), 64) bytes goes as long data instead.
+// max_allowed_packet. The byte counts below were measured with go-sql-driver/mysql v1.10.0 on 8.0.46, 8.4.13 and
+// 9.7.4 (plan §1), and v1.11.0 builds the same packets (source comparison, DRV-1): a COM_STMT_PREPARE of
+// 1+len(text), and a COM_STMT_EXECUTE of 11 + (p+7)/8 + 2p bytes for p parameters plus each inline value; a value of
+// at least max(wireMax/(p+1), 64) bytes goes as long data instead.
 
 // columnNames is n columns: id, then c1 … c(n-1).
 func columnNames(n int) []string {
@@ -384,28 +385,62 @@ func TestPlanInsertChunks(t *testing.T) {
 		}
 	})
 
-	// The four outcomes stay apart: a value it cannot encode is not a size.
+	// The four outcomes stay apart: a value it cannot encode is not a size. A writer below 2 bytes
+	// holds no INSERT (AR2-2): 0 must not wrap to the largest packet, and at 1 a value at the
+	// long-data threshold is not the reason.
 	t.Run("fit outcomes", func(t *testing.T) {
 		cols := columnNames(2)
 		for _, tc := range []struct {
-			name string
-			rows [][]any
-			want fitStatus
+			name   string
+			rows   [][]any
+			packet uint64
+			want   fitStatus
 		}{
-			{"fits", filled(1, 1, bytesOf(10)), fitOK},
-			{"too large", filled(1, 1, func(int, int) any { return int64(1) }), fitOversize},
-			{"a value too large", filled(1, 1, bytesOf(1025)), fitValueOversize},
-			{"cannot encode", filled(1, 1, func(int, int) any { return struct{}{} }), fitEncodeErr},
+			{"fits", filled(1, 1, bytesOf(10)), 1024, fitOK},
+			{"too large", filled(1, 1, func(int, int) any { return int64(1) }), 16, fitOversize},
+			{"a value too large", filled(1, 1, bytesOf(1025)), 1024, fitValueOversize},
+			{"cannot encode", filled(1, 1, func(int, int) any { return struct{}{} }), 1024, fitEncodeErr},
+			{"a writer of 0", filled(1, 1, func(int, int) any { return int64(1) }), 0, fitOversize},
+			{"a writer of 1", filled(1, 1, func(int, int) any { return strings.Repeat("v", 64) }), 1, fitOversize},
 		} {
-			packet := uint64(1024)
-			if tc.want == fitOversize {
-				packet = 16
-			}
-			if f := fitsActual("t", cols, tc.rows, packet); f.status != tc.want {
+			if f := fitsActual("t", cols, tc.rows, tc.packet); f.status != tc.want {
 				t.Errorf("%s: %+v, want status %d", tc.name, f, tc.want)
 			}
 		}
 	})
+}
+
+// TestNormalizeRowsRefusesARowOfTheWrongLength (AR2-3): a row holding more or fewer values than the
+// table's columns is refused before any INSERT, naming its table and both counts and none of its
+// values. INSERT arguments are flattened across rows, so a short row and a long one could offset
+// each other's counts.
+func TestNormalizeRowsRefusesARowOfTheWrongLength(t *testing.T) {
+	cols := []string{"id", "name"}
+	for _, tc := range []struct {
+		name string
+		row  []any
+		want string
+	}{
+		{"one value more", []any{int64(7001), "value-7002", "value-7003"},
+			"engine: a row of orders holds 3 values for 2 columns"},
+		{"one value fewer", []any{int64(7004)},
+			"engine: a row of orders holds 1 values for 2 columns"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := normalizeRows("orders", cols, [][]any{{int64(1), "value-1"}, tc.row})
+			if err == nil {
+				t.Fatal("no error, want the row refused")
+			}
+			if err.Error() != tc.want {
+				t.Errorf("error %q, want %q", err, tc.want)
+			}
+			for _, v := range []string{"700", "value-"} {
+				if strings.Contains(err.Error(), v) {
+					t.Errorf("error %q prints a value (%q)", err, v)
+				}
+			}
+		})
+	}
 }
 
 // countingValuer returns a new value on every call.

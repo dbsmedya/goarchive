@@ -104,6 +104,18 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/archiver.yaml:/work/archiv
   -v "$(pwd)/logs:/logs" ghcr.io/dbsmedya/goarchive:<version> -c /work/archiver.yaml archive --job archive_old_orders
 ```
 
+To keep a password out of the config file, write it to a file of its own and name that file with
+[`password_file`](docs/README_CONFIGURATION.md#where-the-user-and-password-come-from), beside the
+block's `user`. On a Linux host, give the file mode `0600` and run the container as yourself, so
+its user can read the file and no one else can:
+
+```bash
+# archiver.yaml: destination.user: archiver, destination.password_file: /run/secrets/destination_password
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/archiver.yaml:/work/archiver.yaml" \
+  -v "$(pwd)/destination_password:/run/secrets/destination_password:ro" \
+  ghcr.io/dbsmedya/goarchive:<version> -c /work/archiver.yaml validate --job archive_old_orders
+```
+
 ## Installation from Source
 
 Building from source needs Go 1.26 or later. `go.mod` declares `go 1.26.0` and

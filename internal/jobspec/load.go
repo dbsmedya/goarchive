@@ -94,6 +94,9 @@ func Parse(data []byte) (*Document, error) {
 		Logging:     doc.Logging,
 		Control:     doc.Control,
 	}
+	// login_path and password_file are read before the defaults and the checks, so the required-user check judges
+	// the user the files gave (LGP-1).
+	errs = append(errs, shared.ResolveCredentials(credentialKeys(top))...)
 	shared.Normalize()
 	if err := shared.ValidateShared(); err != nil {
 		var ve config.ValidationErrors
@@ -216,36 +219,7 @@ func jobNamesInFileOrder(top *yaml.Node) ([]string, config.ValidationErrors) {
 // wins over a merged one, and of a merged list the first mapping holding jobs wins. Nil
 // when there is none.
 func decodedJobs(m *yaml.Node) *yaml.Node {
-	for m.Kind == yaml.AliasNode {
-		m = m.Alias
-	}
-	if m.Kind != yaml.MappingNode {
-		return nil
-	}
-	var merge *yaml.Node
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		switch k := scalarKey(m.Content[i]); {
-		case k.Tag == "!!merge":
-			merge = m.Content[i+1]
-		case k.Value == "jobs":
-			return m.Content[i+1]
-		}
-	}
-	if merge == nil {
-		return nil
-	}
-	for merge.Kind == yaml.AliasNode {
-		merge = merge.Alias
-	}
-	if merge.Kind == yaml.SequenceNode {
-		for _, item := range merge.Content {
-			if jobs := decodedJobs(item); jobs != nil {
-				return jobs
-			}
-		}
-		return nil
-	}
-	return decodedJobs(merge)
+	return effectiveValue(m, "jobs")
 }
 
 // scalarKey is a mapping key as the decoder reads it: an alias stands for the node it names.
@@ -254,6 +228,12 @@ func scalarKey(k *yaml.Node) *yaml.Node {
 		k = k.Alias
 	}
 	return k
+}
+
+// isMergeKey is the decoder's own test for a merge key (yaml.v3's isMerge): a << key written as a plain scalar or
+// tagged !!merge. An alias to a << scalar is not one: the decoder reads it as an ordinary key.
+func isMergeKey(k *yaml.Node) bool {
+	return k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.Tag == "!!merge")
 }
 
 // jobField is a job's field path, jobs.<name>. A name holding a control or invisible
@@ -318,12 +298,13 @@ func unknownKeys(n *yaml.Node, t reflect.Type, path string) config.ValidationErr
 		fields := yamlFields(t)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			if k.Tag == "!!merge" {
+			if isMergeKey(k) {
 				errs = append(errs, mergedKeys(v, t, path)...)
 				continue
 			}
-			p := joinPath(path, k.Value)
-			ft, ok := fields[k.Value]
+			name := scalarKey(k).Value
+			p := joinPath(path, name)
+			ft, ok := fields[name]
 			if !ok {
 				errs = append(errs, config.ValidationError{Field: p, Message: fmt.Sprintf("unknown key (line %d)", k.Line)})
 				continue
@@ -337,11 +318,11 @@ func unknownKeys(n *yaml.Node, t reflect.Type, path string) config.ValidationErr
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
 			// A merge key's operand holds more entries of this map, not one entry.
-			if k.Tag == "!!merge" {
+			if isMergeKey(k) {
 				errs = append(errs, mergedKeys(v, t, path)...)
 				continue
 			}
-			errs = append(errs, unknownKeys(v, t.Elem(), joinPath(path, k.Value))...)
+			errs = append(errs, unknownKeys(v, t.Elem(), joinPath(path, scalarKey(k).Value))...)
 		}
 	case reflect.Slice:
 		if n.Kind != yaml.SequenceNode {
