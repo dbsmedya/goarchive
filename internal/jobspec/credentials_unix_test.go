@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package jobspec
 
@@ -16,17 +16,23 @@ import (
 // LGP-1's file checks that need Unix modes, links and named pipes (spec §2.1, §2.2, §3.2). Windows checks no mode,
 // and a link there needs a privilege; credentials_windows_test.go holds its own cases.
 
-// parseWithin runs credParse and fails the test if it does not return within a few seconds: opening a named pipe
-// with no writer must not wait.
+// parseWithin is credRefuse, failing the test if Parse does not return within a few seconds: opening a named pipe
+// with no writer must not wait. Only Parse runs on the second goroutine; the checks, which may stop the test, run on
+// the test's own.
 func parseWithin(t *testing.T, yaml, field, cause string) {
 	t.Helper()
-	done := make(chan struct{})
+	type result struct {
+		d   *Document
+		err error
+	}
+	done := make(chan result, 1) // buffered, so a Parse that returns after the timeout does not block forever
 	go func() {
-		defer close(done)
-		credRefuse(t, yaml, field, cause)
+		d, err := Parse([]byte(yaml))
+		done <- result{d, err}
 	}()
 	select {
-	case <-done:
+	case r := <-done:
+		credRefused(t, r.d, r.err, field, cause)
 	case <-time.After(10 * time.Second):
 		t.Fatal("Parse is still waiting on a named pipe after 10 s")
 	}
@@ -149,4 +155,18 @@ func TestCredentialsHomeFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCredentials(t, "source", credLoad(t, yaml).Shared.Source, "u", "pw")
+}
+
+// TestCredentialsNoHome: with neither MYSQL_TEST_LOGIN_FILE nor HOME set, MySQL's clients have no login file to read,
+// and a login path is refused, naming the variable that would give one.
+func TestCredentialsNoHome(t *testing.T) {
+	// Unset, not empty; t.Setenv first, so both variables are restored after the test.
+	for _, name := range []string{"MYSQL_TEST_LOGIN_FILE", "HOME"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	credRefuse(t, credFile("  login_path: p\n", plainUser), "source.login_path",
+		"neither MYSQL_TEST_LOGIN_FILE nor HOME is set")
 }

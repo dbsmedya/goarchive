@@ -46,3 +46,17 @@ func TestCredentialsDirectoriesOnWindows(t *testing.T) {
 	credRefuse(t, credFile(plainUser+"  password_file: "+yamlString(t.TempDir())+"\n", plainUser),
 		"source.password_file", "is not a regular file")
 }
+
+// TestCredentialsNoAppData: with neither MYSQL_TEST_LOGIN_FILE nor APPDATA set, MySQL's clients have no login file
+// to read, and a login path is refused, naming the variable that would give one.
+func TestCredentialsNoAppData(t *testing.T) {
+	// Unset, not empty; t.Setenv first, so both variables are restored after the test.
+	for _, name := range []string{"MYSQL_TEST_LOGIN_FILE", "APPDATA"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	credRefuse(t, credFile("  login_path: p\n", plainUser), "source.login_path",
+		"neither MYSQL_TEST_LOGIN_FILE nor APPDATA is set")
+}

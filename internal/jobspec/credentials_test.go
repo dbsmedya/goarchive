@@ -40,6 +40,12 @@ const plainUser = "  user: u\n"
 func credParse(t *testing.T, yaml string) (*Document, config.ValidationErrors) {
 	t.Helper()
 	d, err := Parse([]byte(yaml))
+	return credResult(t, d, err)
+}
+
+// credResult is credParse's check of Parse's result, for a caller that ran Parse itself.
+func credResult(t *testing.T, d *Document, err error) (*Document, config.ValidationErrors) {
+	t.Helper()
 	if err == nil {
 		return d, nil
 	}
@@ -66,7 +72,14 @@ func credLoad(t *testing.T, yaml string) *Document {
 // credRefuse parses yaml and fails the test unless an error on field holds cause.
 func credRefuse(t *testing.T, yaml, field, cause string) []config.ValidationError {
 	t.Helper()
-	d, errs := credParse(t, yaml)
+	d, err := Parse([]byte(yaml))
+	return credRefused(t, d, err, field, cause)
+}
+
+// credRefused is credRefuse's check of Parse's result, for a caller that ran Parse itself.
+func credRefused(t *testing.T, d *Document, err error, field, cause string) []config.ValidationError {
+	t.Helper()
+	d, errs := credResult(t, d, err)
 	if errs == nil {
 		t.Fatalf("Parse() accepted; want %s: …%s…\nsource: %+v", field, cause, d.Shared.Source)
 	}
@@ -379,6 +392,9 @@ func TestCredentialsConfigRules(t *testing.T) {
 		{"password_file without user", credFile("  password_file: "+pw+"\n", plainUser), "source.password_file", "password_file needs user in the same block"},
 		{"an inherited password beside a local password_file",
 			"destination: &dst\n  host: dst\n  database: d\n  user: u\n  password: " + credSecret + "\nsource:\n  <<: *dst\n  host: src\n  password_file: " + pw + "\n" + credJobs,
+			"source.password_file", "password_file and password cannot both be set"},
+		{"an inherited empty password through a merge key written with its full tag",
+			"destination: &dst\n  host: dst\n  database: d\n  user: u\n  password: \"\"\nsource:\n  !<tag:yaml.org,2002:merge> <<: *dst\n  host: src\n  password_file: " + pw + "\n" + credJobs,
 			"source.password_file", "password_file and password cannot both be set"},
 		{"an inherited empty user beside a local login_path",
 			"destination: &dst\n  host: dst\n  database: d\n  user: \"\"\nsource:\n  <<: *dst\n  host: src\n  login_path: q\n" + credJobs,
