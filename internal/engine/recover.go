@@ -129,9 +129,11 @@ func (r *run) readPage(ctx context.Context, roots []key.Key) (*tree, error) {
 	return t, nil
 }
 
-// present returns the logged roots still in the source, in the order logged.
+// present returns the logged roots still in the source, in the order logged. Its read is the
+// source's, so a read MySQL ends with error 3024 records the source (AR2-1).
 func (r *run) present(ctx context.Context, src queryer, roots []key.Key) ([]key.Key, error) {
-	return r.members(ctx, src, r.root, roots, opPresent, false)
+	got, err := r.members(ctx, src, r.root, roots, opPresent, false)
+	return got, onSource(err)
 }
 
 // members returns the keys of d's table, among keys, that q holds, in the order given. A

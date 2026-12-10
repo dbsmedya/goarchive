@@ -350,6 +350,11 @@ type fit struct {
 // the driver sends it: each value under the long-data threshold inline at its encoded length, each value at or above
 // it as long data of at most writer bytes, and each packet at most writer-1 bytes.
 func fitsActual(table string, cols []string, rows [][]any, writer uint64) fit {
+	// Nothing fits a packet that cannot hold one byte (AR2-2); a writer of 0 would also wrap wireMax to the largest
+	// uint64, and every INSERT would fit.
+	if writer < 2 {
+		return fit{status: fitOversize}
+	}
 	wireMax := writer - 1
 	longData := max(wireMax/(uint64(len(rows))*uint64(len(cols))+1), 64)
 	f := fit{prep: prepPayloadBytes(table, cols, len(rows)), exec: execOverheadBytes(len(rows), len(cols))}
@@ -466,10 +471,14 @@ func encodeError(table, column string, err error) error {
 // normalizeRows converts every value of rows once, as the driver's converter does before it sends one
 // (go-sql-driver/mysql v1.11.0, statement.go, unchanged from v1.10.0), so that the copy sizes and binds the same
 // value and calls a driver.Valuer once. A value the driver could not send names its table and column, before any
-// INSERT of rows.
+// INSERT of rows. A row whose length is not the columns' is refused first (AR2-3): INSERT arguments are flattened
+// across rows, so a short row and a long one could offset each other. The message prints no value.
 func normalizeRows(table string, cols []string, rows [][]any) ([][]any, error) {
 	out := make([][]any, len(rows))
 	for i, row := range rows {
+		if len(row) != len(cols) {
+			return nil, fmt.Errorf("engine: a row of %s holds %d values for %d columns", table, len(row), len(cols))
+		}
 		out[i] = make([]any, len(row))
 		for c, v := range row {
 			nv, err := normalizeInsertValue(v)

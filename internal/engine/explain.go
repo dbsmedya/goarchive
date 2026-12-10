@@ -153,12 +153,14 @@ func fetchNotes(root string, rows []ExplainRow) []string {
 }
 
 // explainOne runs EXPLAIN FORMAT=TRADITIONAL of query on q (a connection or the pool: it reads
-// no warnings).
+// no warnings). Every caller explains a read of the source on the source: dry-run's fetch and
+// discovery plans on its pinned connection, and --progress's estimate on the source pool. So a
+// read MySQL ends with error 3024 records the source (AR2-1).
 func explainOne(ctx context.Context, q reader, table, query string, args ...any) (Plan, error) {
 	p := Plan{Table: table, Query: explainFormat + query}
 	rows, err := q.QueryContext(ctx, p.Query, args...)
 	if err != nil {
-		return p, fmt.Errorf("engine: EXPLAIN on %s: %w", table, err)
+		return p, onSource(fmt.Errorf("engine: EXPLAIN on %s: %w", table, err))
 	}
 	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
@@ -172,7 +174,7 @@ func explainOne(ctx context.Context, q reader, table, query string, args ...any)
 			dest[i] = &vals[i]
 		}
 		if err := rows.Scan(dest...); err != nil {
-			return p, fmt.Errorf("engine: EXPLAIN on %s: %w", table, err)
+			return p, onSource(fmt.Errorf("engine: EXPLAIN on %s: %w", table, err))
 		}
 		var row ExplainRow
 		fields := map[string]*string{
@@ -187,5 +189,5 @@ func explainOne(ctx context.Context, q reader, table, query string, args ...any)
 		}
 		p.Rows = append(p.Rows, row)
 	}
-	return p, rows.Err()
+	return p, onSource(rows.Err())
 }
