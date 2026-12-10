@@ -165,9 +165,9 @@ release belong to that release, so run that release, and do not drop them.
 
 Three inputs are refused by 3.1 earlier or more strictly than by 3.0: two that 3.0 accepted without
 honouring them, and a pool that 3.0 refused only when a run started. Each can stop a file or a
-command line that 3.0 let through, and each refusal names the setting and the way out. Two more
-items are not refusals: a value 3.1 accepts as 3.0 did but reads differently, and a server global 3.1
-no longer inherits.
+command line that 3.0 let through, and each refusal names the setting and the way out. Four more
+items are not refusals: a value 3.1 accepts as 3.0 did but reads differently, a server global 3.1
+no longer inherits, two new keys, and a user name that now reaches the server as written.
 
 - **A non-empty `source.job_schema`** is refused when the file loads (exit 2). 3.0 accepted it and ignored it:
   the tracking tables live on the destination server. Remove it, and set
@@ -189,6 +189,14 @@ no longer inherits.
   endpoint's [`max_execution_time`](README_CONFIGURATION.md#source--destination), which is `0`, no
   limit, in a file that does not set it. To keep a budget, set `source.max_execution_time` or
   `destination.max_execution_time`, in milliseconds.
+- **`login_path` and `password_file`** are new, optional keys of `source`, `destination` and each
+  `replication.servers` entry. They give the user and the password from MySQL's login file, or the
+  password from a file, so the job file need not hold a password
+  ([Where the user and password come from](README_CONFIGURATION.md#where-the-user-and-password-come-from)).
+  No file that 3.0 accepted is refused because of them.
+- **A `user` containing `:`** now reaches the server as written. 3.0 and the earlier 3.1 alphas sent
+  the part before the first `:` as the user, and the rest in front of the password, so such an
+  account could not log in.
 
 ---
 
