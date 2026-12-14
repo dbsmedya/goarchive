@@ -133,6 +133,7 @@ func TestProgressTracker(t *testing.T) {
 	// A naturally completed run's total is its done count (PRC-1, spec rev 3 §3.4): the closing
 	// line must not read 2567/~15420 at 100%. A stop keeps the estimate (it never marks complete).
 	over := newTestProgress(15420)
+	over.nowFn = func() time.Time { return over.startedAt.Add(time.Second) }
 	setTotals(over, 2567, 0, 0)
 	if s := over.snapshot(); s.total != 15420 || s.etaString() == "unknown" {
 		t.Errorf("running snapshot = %+v, want the estimate 15420", s)

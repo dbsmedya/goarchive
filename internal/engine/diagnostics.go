@@ -185,7 +185,8 @@ func classifyInsertDiagnostics(table string, v jobspec.Verification, d insertDia
 		sum += n
 	}
 	if d.Count != d.Retained || sum != d.Retained {
-		return nil, unproven("incomplete diagnostic list; configure diagnostic retention or reduce INSERT size")
+		return nil, unproven("incomplete diagnostic list. One row can raise several warnings, so the INSERT can exceed the session's retention limit. " +
+			"Raise the destination server's global max_error_count for new sessions or try a smaller batch_size.")
 	}
 	accepted := map[uint16]uint64{}
 	for _, k := range sortedDiagnosticKeys(d.ByKind) {
@@ -204,9 +205,8 @@ func classifyInsertDiagnostics(table string, v jobspec.Verification, d insertDia
 // maxPlaceholders is MySQL's limit on the parameters of one prepared statement.
 const maxPlaceholders = 65535
 
-// insertRows is how many rows one INSERT of columns columns carries: at most want, within
-// the placeholder limit, and no more than the session retains conditions for, so every
-// condition of the statement can be read back.
+// insertRows caps the row count by the placeholder limit and any positive session max_error_count.
+// One row can raise several warnings, so the copy still checks the list for completeness.
 func insertRows(want, columns, maxErrorCount int) int {
 	n := want
 	if columns > 0 && n > maxPlaceholders/columns {

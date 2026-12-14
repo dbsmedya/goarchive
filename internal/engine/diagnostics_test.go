@@ -68,7 +68,7 @@ func TestInsertRows(t *testing.T) {
 	for _, tc := range []struct{ want, columns, maxErrors, rows int }{
 		{1000, 10, 1024, 1000},
 		{1000, 100, 0, 655}, // 65,535 placeholders
-		{1000, 10, 64, 64},  // every condition of the statement must be retained
+		{1000, 10, 64, 64},  // max_error_count caps the number of rows per INSERT
 		{1, 70000, 1024, 1}, // never below one row
 		{500, 0, 0, 500},
 	} {

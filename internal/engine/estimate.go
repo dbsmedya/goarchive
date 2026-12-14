@@ -51,13 +51,18 @@ func estimateRoots(plan []ExplainRow, table string) (int64, error) {
 	if !root {
 		return 0, fmt.Errorf("the plan has no row for %s (select 1: %s)", table, selectOne(plan))
 	}
-	if est < 0.5 {
-		// Only a table-less plan proves the range empty: filtered prints with two decimals, so
-		// 0.00 can be a positive selectivity, and a small estimate never rounds to the 0 reserved
-		// for a proven-empty range (Fable plan review F2, Codex MR review R1).
+	if math.IsNaN(est) || est < 0.5 {
+		// Only a table-less plan proves the range empty. A filter printed as 0.00 can
+		// have positive selectivity. After an overflow that zero gives +Inf × 0 = NaN.
 		return 1, nil
 	}
-	return int64(math.Round(est)), nil
+	// A later filter can bring the product back into range. Clamp only the final
+	// estimate, before converting it to int64. MaxInt64 itself rounds up to 2^63 in float64.
+	rounded := math.Round(est)
+	if rounded >= 1<<63 {
+		return math.MaxInt64, nil
+	}
+	return int64(rounded), nil
 }
 
 // planOutput is one plan row's rows × filtered / 100, or, for a materialized subquery printed
