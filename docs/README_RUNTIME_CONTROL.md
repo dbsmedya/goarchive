@@ -117,7 +117,8 @@ either fails, the client connects to nothing, sends nothing, creates and repairs
 with a message naming the path and what it found. A path with nothing at it is not that case: it is "no
 socket" (exit 5). On Windows the checks that depend on an owner and a mode are not made.
 
-**What it prints.** It sends the line, reads the reply until the run closes the connection, and:
+**What it prints.** It sends the line, closes its writing side, reads the reply until the run closes the
+connection, and:
 
 1. on `OK` prints the body on stdout, without the `OK` line;
 2. on `ERR <reason> <message>` prints `Error: <reason>: <message>` on stderr and exits 1, including for
@@ -162,10 +163,12 @@ number   = 1*digit [ "." 1*digit ]
   `1e3`, `.nan` and `.inf` are not. Nothing is trimmed into validity: a space, a tab, a CR, an uppercase
   letter or an empty line breaks the form.
 - **What follows the first line feed is not a request.** It is discarded, never run and never refused.
-  No half-close is needed: a client may close its writing side after the line or leave it open, and the
-  reply comes either way. A request with no line feed is not a request: `ERR malformed` if the stream
-  ends first or 4096 bytes arrive without one, and a connection closed at the deadline with no reply if
-  neither happens within it.
+  The server replies without waiting for the client to close its writing side. On Linux and macOS a client may leave
+  it open. On Windows, close the writing side after sending the line. Otherwise a read that is waiting for the end of
+  the stream may never be told of it, although the whole reply has arrived. The script then waits until its own
+  timeout, and forever if it has none. The reply that arrived is whole and says what became of the request.
+  A request with no line feed is not a request: `ERR malformed` if the stream ends first or 4096 bytes
+  arrive without one, and a connection closed at the deadline with no reply if neither happens within it.
 - A client sends one line and nothing more. One that sends more may find the connection reset instead of
   closed cleanly, because the server closed with input unread; it must not rely on a clean close.
 - **The reply** is `OK` and a body, or one line `ERR <reason> <message>`. Every line ends with a line feed
@@ -334,10 +337,11 @@ printf 'status-json\n' | nc -U /home/archiver/.goarchive/run/orders_archive.sock
 printf 'batch_delete_size=100\n' | socat - UNIX-CONNECT:/home/archiver/.goarchive/run/orders_archive.sock
 ```
 
-A script reads the reply to the end and checks it as the client does: the first line is `OK` or one
-`ERR <reason> <message>` line, and the last byte is a line feed. An `nc` of another family (a traditional
-netcat) was not tried; one that keeps waiting for the end of input is not reading the run's close, and
-`socat` or `goarchive control` is the tool to use there.
+On Windows, a script closes its writing side after sending the request line. On every system it reads the reply
+to the end of the stream and checks it as the client does. The first line is `OK`, followed by the body, or the
+whole reply is one `ERR <reason> <message>` line. The last byte is a line feed.
+An `nc` of another family (a traditional netcat) was not tried; one that keeps waiting for the end of
+input is not reading the run's close, and `socat` or `goarchive control` is the tool to use there.
 
 ## When a change applies
 
