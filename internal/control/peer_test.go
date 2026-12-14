@@ -81,6 +81,9 @@ func TestSameUserOnly(t *testing.T) {
 // and is logged with its uid. The judgement here is made by a store-less path: the server's own peer
 // check is replaced by the test's, through the one seam the check has.
 func TestDeniedPeerIsRefusedAndLogged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	f := startFixture(t, archiveApplies, func(o *Options) {
 		o.tune.peer = func(net.Conn) (tuning.Peer, error) { return tuning.Peer{}, &peerDeniedError{uid: 4321, euid: 1000} }
 	})

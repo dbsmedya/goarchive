@@ -246,6 +246,9 @@ func TestRequestBoundary(t *testing.T) {
 	})
 
 	t.Run("no LF", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows can miss the end of the client's input (CTL-W3)")
+		}
 		f := startFixture(t, archiveApplies, func(o *Options) { o.tune.connDeadline = 400 * time.Millisecond })
 		c, err := net.Dial("unix", f.path())
 		if err != nil {
@@ -284,6 +287,9 @@ func TestRequestBoundary(t *testing.T) {
 // TestOverLongLine (spec §7 row 11): a line above 4096 bytes is `ERR malformed`, never truncated
 // and run.
 func TestOverLongLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	f := startFixture(t, archiveApplies)
 	got := ask(t, f.path(), "batch_size="+strings.Repeat("1", 5000)+"\n")
 	if !strings.HasPrefix(got, "ERR malformed ") || strings.Count(got, "\n") != 1 || len(got) > 400 {
@@ -297,6 +303,9 @@ func TestOverLongLine(t *testing.T) {
 // TestRequestLimitIgnoresTailOverAConnection (Codex r5, the connection half of TestRequestLimitIgnoresTail): a valid first line with a tail that
 // takes the total above 4096 bytes is accepted and processed once.
 func TestRequestLimitIgnoresTailOverAConnection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	f := startFixture(t, archiveApplies)
 	got := ask(t, f.path(), "pause\n"+strings.Repeat("x", 6000))
 	if !strings.HasPrefix(got, "OK\n") {
