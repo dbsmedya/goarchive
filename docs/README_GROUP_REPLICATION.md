@@ -427,9 +427,10 @@ again when the primary is writable; the next run recovers what the log holds.
 ```
 
 **The statement's own error follows the message.** On the diagnostic's `Error:` line and on `validate`'s
-`FAILED:` line it is on the same line, after `Cause:`. In a JSON log it is the entry's `cause` field: in the
-closing entry `Run failed`, and in the `Command failed` entry of a command whose log is JSON on stderr. It is
-the error's own text, as any other failure prints it: where the run was, and MySQL's message. For example:
+`FAILED:` line it is on the same line, after `Cause:`. A run's closing `Run failed` entry carries the error
+in its `cause` field in both text and JSON logs. When `dry-run` logs JSON on stderr, its `Command failed`
+entry carries the error in `cause`. It is the error's own text, as any other failure prints it: where the
+run was, and MySQL's message. For example:
 
 ```text
 Cause: engine: batch 4: insert into order_items: Error 3781 (HY000): Timeout exceeded for held statement while new Group Replication primary member is applying backlog.

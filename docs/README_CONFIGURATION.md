@@ -124,8 +124,8 @@ from the job file: a login path's own `host`, `port` and `socket` are not used.
 
 GoArchive reads these files when it loads the job file, for every command, and every `replication.servers`
 entry is read, with replication disabled too. It reads them once, like the job file itself. A run opens every
-connection with the user and password it read at its start, and it opens connections all along: its pools
-retire a connection 10 minutes after it opened, or after 5 minutes idle. So a password changed during a run, on
+connection with the user and password it read at its start. It can open new connections throughout the run.
+Its pools retire a connection after 10 minutes or after 5 minutes idle. So a password changed during a run, on
 the server and in the file, is not seen by that run: the connections it holds keep working, and the server
 refuses the next one it opens. To change a password while a run is in progress, keep the old one valid until
 the run ends, which MySQL's
@@ -144,10 +144,10 @@ A problem in these keys or files is refused (exit 2), naming the block and the k
   nothing is opened. A share mapped to a drive letter is accepted.
 - **No refusal prints the value of `login_path`**, in case a password was left there by mistake. **A refusal
   prints the value of `password_file` in two cases only:** the file's mode is refused, or the system denies
-  permission to open it, on the file or on a directory on the way to it. In both, the system found a file or a
-  directory there, so the value is a path. Every other refusal gives its cause without the value: a value that
-  is empty, begins with `~`, is relative or, on Windows, does not begin with a drive letter; a path that names
-  no file; and any other failure to open it.
+  permission to open it, on the file or on a directory on the way to it. In both, the value names a file, or
+  leads through a directory, that the system found: it is a path. Every other refusal gives its cause without
+  the value: a value that is empty, begins with `~`, is relative or, on Windows, does not begin with a drive
+  letter; a path that names no file; and any other failure to open it.
 
 **The login file** is the one MySQL's clients read: the path in `MYSQL_TEST_LOGIN_FILE` when it is
 set, which must be absolute; otherwise `.mylogin.cnf` in `$HOME`, or `MySQL\.mylogin.cnf` in
