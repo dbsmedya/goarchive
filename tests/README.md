@@ -572,7 +572,8 @@ platform tests too (`internal/control`, `internal/controlpath`, with `-v` so tha
 probes saw is in the log): the file lock, the identity of a socket file, a stale socket, the path
 limit, the home lookup, and how a connect and a close behave. A step of its own, **Credential file
 tests**, runs `internal/jobspec`'s `TestCredentials` tests: the login file's `%APPDATA%` location, a
-directory refused as a credential file, and the reading rules shared with Linux and macOS.
+directory refused as a credential file, the drive-letter rule and an invalid file name for
+`password_file`, and the reading rules shared with Linux and macOS.
 
 The Windows job runs on every CI run for `main`. On a pull request into `dev/goarchive-3.1` it runs
 only when the change touches anything under `cmd/` or `internal/`, `go.mod`, `go.sum` or `ci.yml`
@@ -1249,6 +1250,7 @@ skip.
 | `TestCheckIntervalDuration`, `TestCheckIntervalBound`, `TestWholeNumberGettersRoundTrip`, `TestSettersRefuseWhatTheFileRefuses`, `TestToleranceStepDoesNotOverflow`, `TestGroupBoundStepDoesNotOverflow` | an `int` narrower than 64 bits has no value of the size they need: a 32-bit build | every 64-bit build |
 | `TestIdentityDoesNotFollowALink`, `TestJudgeSocket`, `TestJudgeDirKind` | a symbolic link cannot be made: a Windows account without the privilege (GitHub's runner has it, and runs them) | every place above |
 | `TestStartControlRefusals` (`cmd/goarchive/cmd`), `TestDeviceNameLoadsWhereNotReserved` (`internal/jobspec`) | Windows, where no job runs them: the Windows job runs the control packages and `TestControl` only | Linux and macOS |
+| `TestCredentialsPasswordFileOpenFailures/a_file_its_owner_may_not_read` | uid 0 can read a file of mode `0000`. No suite above runs `internal/jobspec` as root | Linux and macOS as a non-root user |
 | `TestImageRunTestIgnoresDockerWarnings` (`tests/harness`) | no `bash` on the `PATH` | every host with `bash` |
 
 ## Environment Variables

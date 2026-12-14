@@ -47,6 +47,31 @@ func TestCredentialsDirectoriesOnWindows(t *testing.T) {
 		"source.password_file", "is not a regular file")
 }
 
+func TestCredentialsInvalidNameOnWindows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), credSecret+"?")
+	yaml := credFile(plainUser+"  password_file: "+yamlString(path)+"\n", plainUser)
+	credRefuse(t, yaml, "source.password_file", "cannot open password_file: ")
+}
+
+// Network and device paths are refused before the open, even when the device path
+// leads to a readable password file.
+func TestCredentialsDrivePathOnWindows(t *testing.T) {
+	path := passwordFile(t, credSecret+"\n")
+	for _, tc := range []struct{ name, path string }{
+		{"a network path", `\\` + credSecret + `\share\pw`},
+		{"with slashes", `//` + credSecret + `/share/pw`},
+		{"mixed", `\/` + credSecret + `/share/pw`},
+		{"the network through a device path", `\\?\UNC\` + credSecret + `\share\pw`},
+		{"a good file through the extended path prefix", `\\?\` + path},
+		{"a good file through the device namespace", `\\.\` + path},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := credFile(plainUser+"  password_file: "+yamlString(tc.path)+"\n", plainUser)
+			credRefuse(t, yaml, "source.password_file", "must begin with a drive letter")
+		})
+	}
+}
+
 // TestCredentialsNoAppData: with neither MYSQL_TEST_LOGIN_FILE nor APPDATA set, MySQL's clients have no login file
 // to read, and a login path is refused, naming the variable that would give one.
 func TestCredentialsNoAppData(t *testing.T) {
