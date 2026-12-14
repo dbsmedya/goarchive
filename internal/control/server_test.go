@@ -596,6 +596,31 @@ func TestStopOverTheSocket(t *testing.T) {
 	}
 }
 
+// TestSocketStopAfterSignal checks that a stop after a signal's stop request changes
+// nothing and that the ending refusal still takes precedence at the terminal transition.
+func TestSocketStopAfterSignal(t *testing.T) {
+	shutdown := &fakeShutdown{}
+	f := startFixture(t, archiveApplies, func(o *Options) { o.Shutdown = shutdown })
+	shutdown.set(true)
+	before := f.store.Load().Revision
+	if got := f.ask("stop"); got != "OK\nalready stopping\n" {
+		t.Errorf("stop after a signal = %q, want already stopping", got)
+	}
+	if got := f.store.Load().Revision; got != before {
+		t.Errorf("revision = %d, want %d", got, before)
+	}
+	if got := f.stops.calls(); got != 0 {
+		t.Errorf("RequestStop calls = %d, want 0", got)
+	}
+	f.srv.Drain()
+	if got := f.sink.messages(); len(got) != 0 {
+		t.Errorf("audit entries = %q, want none", got)
+	}
+	if got := f.ask("stop"); !strings.HasPrefix(got, "ERR ending ") {
+		t.Errorf("stop after the terminal transition = %q, want ERR ending", got)
+	}
+}
+
 // TestRefusalsAreLoggedBestEffort: a refused setter is a warning entry, through the emitter, with
 // the request quoted and cut to 64 bytes; a status read and an unchanged set are not entries.
 func TestRefusalsAreLoggedBestEffort(t *testing.T) {
