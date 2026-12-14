@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,16 @@ func TestProgressETAPrecedence(t *testing.T) {
 		if got := tc.s.etaString(); got != tc.want {
 			t.Errorf("%s: eta = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestProgressETAOverflow(t *testing.T) {
+	s := snap(math.MaxInt64, 1, 0, 0, time.Second)
+	if d, known := s.eta(); known {
+		t.Errorf("ETA = %v, want unknown when the time left exceeds a duration", d)
+	}
+	if got := s.etaString(); got != "unknown" {
+		t.Errorf("ETA text = %q, want unknown", got)
 	}
 }
 
