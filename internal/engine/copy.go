@@ -257,6 +257,7 @@ func (r *run) insert(ctx context.Context, tx *sql.Tx, session diagnosticSession,
 		if err != nil {
 			return err
 		}
+		d.Rows = len(part)
 		codes, err := classifyInsertDiagnostics(table, r.cfg.Verification, d)
 		if err != nil {
 			return err
