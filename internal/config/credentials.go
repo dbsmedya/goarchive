@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -10,9 +11,9 @@ import (
 // file can be written without a password and run by someone else with their own. ResolveCredentials applies them
 // when the file loads, before validation; loginfile.go reads MySQL's login file, passwordfile.go a password file.
 //
-// No message here holds a password, a line of a file, the login path's name or a refused password_file value: a
-// plausible migration mistake is renaming password and keeping its value. A message may name the login file's path,
-// and an absolute password_file path that failed to open or has a mode refused.
+// A migration can rename password and leave its value in place. Messages omit passwords, file contents
+// and login path names. They may name the login file, and the password file only when its mode is refused
+// or the system denies permission to open it.
 
 // CredentialKeys says which credential keys one block holds once YAML anchors and merge keys (<<) apply. A key
 // counts when present, even empty or null, so a template's unfilled value is refused, not ignored.
@@ -139,6 +140,9 @@ func (r *credentialReader) resolve(prefix string, k CredentialKeys, user, passwo
 		case !filepath.IsAbs(passwordFile):
 			return refuse("password_file", "password_file is a relative path; it must be absolute, because a relative path "+
 				"depends on the directory the run was started from (the value is not shown, in case it is a password)")
+		case runtime.GOOS == "windows" && !windowsDrivePath(passwordFile):
+			return refuse("password_file", `password_file must begin with a drive letter on Windows, as in C:\secrets\source.pw: `+
+				`a value that begins with \\ or // names a network or device path, and is not opened (the value is not shown, in case it is a password)`)
 		}
 		p, err := readPasswordFile(passwordFile)
 		if err != nil {
@@ -148,4 +152,14 @@ func (r *credentialReader) resolve(prefix string, k CredentialKeys, user, passwo
 		return nil
 	}
 	return nil
+}
+
+// windowsDrivePath checks the prefix before any lookup. An absolute path on Windows
+// can also name a network share or a device.
+func windowsDrivePath(value string) bool {
+	if len(value) < 3 || value[1] != ':' || (value[2] != '\\' && value[2] != '/') {
+		return false
+	}
+	c := value[0]
+	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z'
 }

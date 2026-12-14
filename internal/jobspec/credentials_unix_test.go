@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -133,6 +134,39 @@ func TestCredentialsPasswordFileModes(t *testing.T) {
 		}
 		parseWithin(t, yamlFor(path), "source.password_file", "is not a regular file")
 	})
+}
+
+// Only a permission denial while opening a password file names the path.
+func TestCredentialsPasswordFileOpenFailures(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(link, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path string }{
+		{"a file where a directory is expected", filepath.Join(passwordFile(t, "pw"), credSecret)},
+		{"a link that loops", filepath.Join(link, credSecret)},
+		{"a name too long", filepath.Join(t.TempDir(), strings.Repeat(credSecret, 13))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := credFile(plainUser+"  password_file: "+yamlString(tc.path)+"\n", plainUser)
+			credRefuse(t, yaml, "source.password_file", "cannot open password_file: ")
+		})
+	}
+	t.Run("a file its owner may not read", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("uid 0 can read a file of mode 0000")
+		}
+		path := filepath.Join(t.TempDir(), "password")
+		writeMode(t, path, []byte(credSecret), 0o000)
+		yaml := credFile(plainUser+"  password_file: "+yamlString(path)+"\n", plainUser)
+		credRefuse(t, yaml, "source.password_file", "cannot open password_file "+path+": permission denied")
+	})
+}
+
+func TestCredentialsLeadingDoubleSlash(t *testing.T) {
+	path := "/" + passwordFile(t, credSecret+"\n")
+	yaml := credFile(plainUser+"  password_file: "+yamlString(path)+"\n", plainUser)
+	wantCredentials(t, "source", credLoad(t, yaml).Shared.Source, "u", credSecret)
 }
 
 // TestCredentialsHomeFallback: without MYSQL_TEST_LOGIN_FILE, the login file is $HOME/.mylogin.cnf, MySQL's rule, so
