@@ -132,10 +132,14 @@ func finish(err error, stderr io.Writer) int {
 	switch {
 	case errors.As(err, &done):
 	case diagJSON != nil:
-		diagJSON.Always().Errorw("Command failed", "error", failureText(err))
+		fields := []any{"error", failureText(err)}
+		if heldStatementTimeout(err) != "" {
+			fields = append(fields, "cause", err.Error())
+		}
+		diagJSON.Always().Errorw("Command failed", fields...)
 		_ = diagJSON.Sync()
 	default:
-		_, _ = fmt.Fprintln(stderr, "Error:", failureText(err))
+		_, _ = fmt.Fprintln(stderr, "Error:", failureLine(err))
 	}
 	return code
 }
