@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -708,6 +709,27 @@ func TestControlRoundTrip(t *testing.T) {
 	}
 	if code, out, _ := runMain(t, "control", path, "stop"); code != 0 || !strings.HasPrefix(out, "stop requested") {
 		t.Errorf("stop: exit %d, %q", code, out)
+	}
+}
+
+// The client closes its writing side after the request line (CTL-W2). This listener
+// waits for the end of the client's input before it replies.
+func TestControlClosesWriteAfterRequest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can miss the end of the client's input (CTL-W3)")
+	}
+	tl := newListener(t, func(tl *testListener, c net.Conn) {
+		defer func() { _ = c.Close() }()
+		tl.readRequest(c)
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if rest, err := readConn(c); err != io.EOF || len(rest) != 0 {
+			return
+		}
+		_, _ = c.Write([]byte("OK\nbatch_size=1000\n"))
+	})
+	code, out, errs := runMain(t, "control", tl.Path, "-g", "batch_size")
+	if code != 0 || out != "batch_size=1000\n" || errs != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q, want 0, batch_size=1000 and empty stderr", code, out, errs)
 	}
 }
 
