@@ -8,6 +8,7 @@ before each run's gate by the `symbol-mapping-agent` (`.claude/agents/`), when t
 |----------|--------|
 | Exit codes; an unfinished-work refusal exits 4 only while every blocker is live (EXC-1) | `cmd/goarchive/cmd/exit.go` → `exitCode`; `internal/engine/startup.go` → `live`, `(*OverlapError).Live` |
 | The named stops for MySQL errors 3781 and 3797 (a statement a Group Replication fence held past `wait_timeout`); the exit code stays 1 | `cmd/goarchive/cmd/output.go` → `heldStatementTimeout`, `failureText`, `logOutcome`; `exit.go` → `finish`; `validate.go` → `printFailure` |
+| A named stop keeps the statement's own error after `Cause:` on the `Error:` and `FAILED:` lines and as `cause` in the JSON `Command failed` entry (XRV-2) | `cmd/goarchive/cmd/output.go` → `failureLine`, `heldStatementTimeout`; `exit.go` → `finish`; `validate.go` → `printFailure` |
 | Run banners (`--skip-…`, `--force-triggers`, `verification: count` and `none`, FK checks off) | `cmd/goarchive/cmd/output.go` → `banners`, `emitBanners` |
 | Per-job logging inheritance | `cmd/goarchive/cmd/root.go` → `effectiveJobLogging` |
 | A command's start entry with the binary's version, before its banners: always in a log file; a console log keeps a run's entry on its level and has none from `validate` or `dry-run` | `cmd/goarchive/cmd/output.go` → `emitStart`, called from `runJob`, `runValidate` and `runDryrun` |
