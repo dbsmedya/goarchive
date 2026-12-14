@@ -596,9 +596,12 @@ built for one platform, or takes the host as it is. Each is a unit test and need
 | `TestControlResetBeforeTheReply` | Linux: closing a connection with the request unread resets it | Linux only: macOS ends the stream cleanly, which the client reads as an empty reply |
 | `TestHomeIgnoresEnvironment` | the effective user's database entry, whichever it is | everywhere; run as a uid with no entry and `USER` and `HOME` set (L5), it checks the no-default refusal |
 
-The transport tests (`transport_test.go`) pin what each platform does to a connect and a close; on
-Windows a refused connection is `WSAECONNREFUSED` (recognised by `isRefused`), a full queue is
-`WSAENOBUFS` (undecided: no macOS-like window), and closing with input unread is a reset.
+The transport tests (`transport_test.go`) pin how each platform answers a connect. On Windows
+a refused connection is `WSAECONNREFUSED` (recognised by `isRefused`) and a full queue is
+`WSAENOBUFS` (undecided: no macOS-like window).
+The probe for a reset on close with unread input skips on Windows (CTL-W3).
+On Windows a read waiting for the end of the stream may never be told of the peer's close
+unless the client has closed its writing side.
 
 **Linting another OS's files.** `make lint` loads the host's build tags only, so a Linux- or
 Windows-tagged file is not linted on a Mac. Install the pinned linter with the repo's toolchain and run
@@ -1183,7 +1186,7 @@ named below skips nothing: L4 (uid 0 and another uid, in both directions) and L5
 
 The CI job *Logger on Windows* (`.github/workflows/ci.yml`): `./internal/logger`, `./internal/control/...`
 and `./internal/controlpath`, then `cmd/goarchive/cmd`'s `TestControl` tests, then `internal/jobspec`'s
-`TestCredentials` tests. These skips were read from the job's log.
+`TestCredentials` tests. The skips below come from the job's log and the CTL-W3 decision.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1191,6 +1194,7 @@ and `./internal/controlpath`, then `cmd/goarchive/cmd`'s `TestControl` tests, th
 | `TestDefaultDirectoryCreation`, `TestDirectoryRules`, `TestControlEndpointChecks/the_directory_has_group_or_other_bits`, `TestControlEndpointChecks/the_owner_rule_is_the_shared_judging_function`, `TestControlEndpointChecks/the_directory_belongs_to_another_user` | directory modes and owners are not enforced on Windows (the last also needs root) | Linux and macOS |
 | `TestNotASocket`, `TestControlEndpointChecks/the_directory_is_a_symbolic_link`, `TestControlEndpointChecks/the_socket_path_is_a_symbolic_link_to_a_socket` | creating a symbolic link needs a privilege on Windows | Linux and macOS |
 | `TestLockNameRemoved`, `TestEndAfterTakeover`, `TestDirectoryReplaced` | Windows refuses to remove a lock file the run holds open (`being used by another process`) and to rename a directory with open handles (`Access is denied`), so these cases cannot arise there; `TestIdentityCheckRepairsNothing` and `TestShutdownPendingTick` keep their socket halves on Windows | Linux and macOS |
+| `TestCloseWithInputUnread`, `TestDeniedPeerIsRefusedAndLogged`, `TestRequestLimitIgnoresTailOverAConnection`, `TestOverLongLine`, `TestRequestBoundary/no_LF`, `TestControlClosesWriteAfterRequest` | Windows can discard the reply on a reset with unread input. In the last two tests the listener can miss the end of the client's input (CTL-W3). | Linux and macOS |
 | `TestShellClientsReturnWhenTheServerCloses` | the published lines are for a POSIX shell | a Mac with `socat`, L1 |
 | `TestHomeOfUnknownUID` | Windows takes the profile of the process token, not a uid (elsewhere it skips if uid 12345 has an entry, which no place here has) | Linux and macOS |
 

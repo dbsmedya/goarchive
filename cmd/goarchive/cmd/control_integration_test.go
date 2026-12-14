@@ -131,6 +131,7 @@ func (r *liveRun) tryAsk(request string) (reply string, ended bool) {
 	}
 	c, err := net.DialTimeout("unix", r.sock, 5*time.Second)
 	if err != nil {
+		checkSocketDeadline(r.t, err)
 		// The run ends by removing its socket: it can go between the look and the dial.
 		if r.exited(runEndGrace) {
 			return "", true
@@ -138,13 +139,11 @@ func (r *liveRun) tryAsk(request string) (reply string, ended bool) {
 		r.t.Fatalf("dial %s: %v", r.sock, err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	_, _ = c.Write([]byte(request + "\n"))
-	b, _ := io.ReadAll(c)
-	if len(b) == 0 && r.exited(runEndGrace) {
+	reply = socketReply(r.t, c, request)
+	if reply == "" && r.exited(runEndGrace) {
 		return "", true
 	}
-	return string(b), false
+	return reply, false
 }
 
 // ask waits for the socket and makes one request. A run that ends first fails the test: use tryAsk
