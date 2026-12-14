@@ -489,6 +489,47 @@ func insertRun(t *testing.T, maxErrorCount, packet int64, v jobspec.Verification
 	}
 }
 
+func TestIncompleteInsertDiagnosticsReportStatementRows(t *testing.T) {
+	t.Run("incomplete list on the second INSERT", func(t *testing.T) {
+		fake, r, _, insert := insertRun(t, 3, 4<<20, jobspec.VerifyNone)
+		r.meta["r"] = types.ColumnMetadata{Names: []string{"id", "a", "b"}}
+		// Each of the last two rows raises two warnings. The session keeps only three.
+		fake.warnings[1] = []insertDiagnostic{
+			{"Warning", 1264, "Out of range value for column 'a' at row 1"},
+			{"Warning", 1264, "Out of range value for column 'b' at row 1"},
+			{"Warning", 1264, "Out of range value for column 'a' at row 2"},
+			{"Warning", 1264, "Out of range value for column 'b' at row 2"},
+		}
+		err := insert([][]any{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 999, 999}, {5, 999, 999}})
+		var sizes []int
+		for _, call := range fake.inserts {
+			sizes = append(sizes, strings.Count(call.query, "), (")+1)
+		}
+		if !slices.Equal(sizes, []int{3, 2}) {
+			t.Fatalf("INSERT sizes = %v, want [3 2]; err = %v", sizes, err)
+		}
+		de, ok := errors.AsType[*insertDiagnosticError](err)
+		if !ok || de.Identifier != "INSERT_DIAGNOSTICS_UNPROVEN" || de.Count != 4 || de.Retained != 3 {
+			t.Fatalf("got %v, want four warnings with three retained", err)
+		}
+		t.Log(err.Error())
+		const header = "INSERT_DIAGNOSTICS_UNPROVEN: table=r count=4 retained=3 rows=2:"
+		if !strings.HasPrefix(err.Error(), header) {
+			t.Errorf("want error starting with %q", header)
+		}
+	})
+
+	t.Run("complete list with a rejected condition", func(t *testing.T) {
+		fake, _, _, insert := insertRun(t, 3, 4<<20, jobspec.VerifyNone)
+		fake.warnings[0] = []insertDiagnostic{{"Warning", 1062, "Duplicate entry"}}
+		err := insert([][]any{{1, 1}})
+		de, ok := errors.AsType[*insertDiagnosticError](err)
+		if !ok || de.Identifier != "INSERT_DIAGNOSTIC_REJECTED" || strings.Contains(err.Error(), "rows=") {
+			t.Errorf("got %v, want INSERT_DIAGNOSTIC_REJECTED without rows=", err)
+		}
+	})
+}
+
 // TestEncodingAndWriterRules: every value is converted once, as the driver converts it, before the first INSERT of
 // the call, and the INSERT binds the converted value; one that cannot be converted names its table and column and
 // sends nothing.

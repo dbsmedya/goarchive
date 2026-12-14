@@ -439,8 +439,14 @@ DATE, DATETIME and TIMESTAMP values are read and copied as SQL text, never norma
 
 MySQL keeps at most `max_error_count` warnings per statement. One row can raise several warnings,
 for example when MySQL converts values in two columns. If the list is incomplete, the copy fails
-with `INSERT_DIAGNOSTICS_UNPROVEN` even under `verification: none`. Raise the destination server's
-global `max_error_count` for new sessions or try a smaller `batch_size`, then rerun the job.
+with `INSERT_DIAGNOSTICS_UNPROVEN` even under `verification: none`.
+
+Raising `max_error_count` can also increase the number of rows in one INSERT.
+Divide the error's `count` by `rows` for the average warnings per row in that INSERT.
+For the next run, use the most warnings any one row can raise.
+Set `batch_size` to at most the session's `max_error_count` divided by that maximum, rounded down.
+Or set the destination's global `max_error_count` for new sessions to at least `batch_size` times
+that maximum. The limit is 65535.
 A smaller batch cannot help if one row alone exceeds the warning limit.
 
 Every key-addressed statement (copy read, verification, discovery, delete chunk) is checked the
