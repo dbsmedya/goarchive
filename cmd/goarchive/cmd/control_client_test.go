@@ -312,8 +312,12 @@ func TestControlNamesAreTheRuns(t *testing.T) {
 	if code != 0 || errs != "" {
 		t.Fatalf("control --help: exit %d, stderr %q", code, errs)
 	}
-	_, served, _ := runMain(t, "control", path, "help")
-	for _, line := range strings.Split(strings.TrimSpace(served), "\n")[1:] {
+	code, served, errs := runMain(t, "control", path, "help")
+	body, ok := strings.CutPrefix(served, "protocol 1\n")
+	if code != 0 || errs != "" || !ok || strings.TrimSpace(body) == "" {
+		t.Fatalf("served help: exit %d, stdout %q, stderr %q, want protocol 1 and the run's help", code, served, errs)
+	}
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
 		if !strings.Contains(help, strings.TrimRight(line, " ")) {
 			t.Errorf("the run's help line %q is not in the client's help:\n%s", line, help)
 		}
@@ -705,6 +709,24 @@ func TestControlRoundTrip(t *testing.T) {
 	if code, out, _ := runMain(t, "control", path, "stop"); code != 0 || !strings.HasPrefix(out, "stop requested") {
 		t.Errorf("stop: exit %d, %q", code, out)
 	}
+}
+
+// On Windows a read waiting for the end of the stream can miss the server's close even after
+// the whole reply arrived (CTL-W2). Repeat one getter on fresh connections to the same run.
+func TestControlRepeatedRoundTrip(t *testing.T) {
+	path, _ := startRealServer(t)
+	exchanges := 10
+	if runtime.GOOS == "windows" {
+		exchanges = 1000
+	}
+	for i := 1; i <= exchanges; i++ {
+		began := time.Now()
+		code, out, errs := runMain(t, "control", path, "-g", "batch_delete_size")
+		if code != 0 || out != "batch_delete_size=500\n" || errs != "" {
+			t.Fatalf("exchange %d of %d after %v: exit %d, stdout %q, stderr %q", i, exchanges, time.Since(began), code, out, errs)
+		}
+	}
+	t.Logf("%d completed exchanges", exchanges)
 }
 
 // TestControlPrintedPath (spec §7 row 80): the path that dry-run and validate print for a job, given to
