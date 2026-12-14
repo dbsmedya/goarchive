@@ -122,19 +122,32 @@ So one person can write a job file as a template, with `login_path` or `password
 password, and another can run it with their own credentials. `host`, `port` and `tls` always come
 from the job file: a login path's own `host`, `port` and `socket` are not used.
 
-GoArchive reads these files when it loads the job file, for every command, and every
-`replication.servers` entry is read, with replication disabled too. A problem is refused (exit 2),
-naming the block and the key:
+GoArchive reads these files when it loads the job file, for every command, and every `replication.servers`
+entry is read, with replication disabled too. It reads them once, like the job file itself. A run opens every
+connection with the user and password it read at its start, and it opens connections all along: its pools
+retire a connection 10 minutes after it opened, or after 5 minutes idle. So a password changed during a run, on
+the server and in the file, is not seen by that run: the connections it holds keep working, and the server
+refuses the next one it opens. To change a password while a run is in progress, keep the old one valid until
+the run ends, which MySQL's
+[dual passwords](https://dev.mysql.com/doc/refman/8.4/en/password-management.html#dual-passwords) do:
+`ALTER USER … IDENTIFIED BY '<new>' RETAIN CURRENT PASSWORD`, then `ALTER USER … DISCARD OLD PASSWORD` once no
+run that read the old one is left.
+
+A problem in these keys or files is refused (exit 2), naming the block and the key:
 
 - **One source per secret.** `login_path` beside `user`, `password` or `password_file`, and
   `password_file` beside `password`, are refused. The keys are judged after YAML anchors and merge
   keys (`<<`) apply, and a key counts when it is present, even empty.
-- **An empty `login_path` or `password_file`** is refused, as a template value left unfilled. A
-  `password_file` path must be absolute.
-- **No refusal prints the value of `login_path`**, in case a password was left there by mistake,
-  **nor a `password_file` value that the path rules refuse** (empty, beginning with `~`, or
-  relative). An absolute `password_file` path that cannot be opened, or whose mode is refused, is
-  named in the message.
+- **An empty `login_path` or `password_file`** is refused, as a template value left unfilled. A `password_file`
+  path must be absolute. On Windows it must also begin with a drive letter, as in `C:\secrets\source.pw`: a
+  network path (`\\server\share\…`, `//server/share/…`) and a device path (`\\?\…`, `\\.\…`) are refused, and
+  nothing is opened. A share mapped to a drive letter is accepted.
+- **No refusal prints the value of `login_path`**, in case a password was left there by mistake. **A refusal
+  prints the value of `password_file` in two cases only:** the file's mode is refused, or the system denies
+  permission to open it, on the file or on a directory on the way to it. In both, the system found a file or a
+  directory there, so the value is a path. Every other refusal gives its cause without the value: a value that
+  is empty, begins with `~`, is relative or, on Windows, does not begin with a drive letter; a path that names
+  no file; and any other failure to open it.
 
 **The login file** is the one MySQL's clients read: the path in `MYSQL_TEST_LOGIN_FILE` when it is
 set, which must be absolute; otherwise `.mylogin.cnf` in `$HOME`, or `MySQL\.mylogin.cnf` in
@@ -147,11 +160,12 @@ with `mysql_config_editor print --login-path=<name>`. The file is obfuscated, no
 is inside it, so anyone who can read the file can decode the password. What protects it is its mode,
 and that the password is not in the job file.
 
-**A password file** holds the password alone, at most 4096 bytes. One final line end, LF or CRLF, is
-removed, as `echo` and secret stores often add one; every other byte is kept, spaces included,
-and so is a byte order mark, which some Windows editors write: save the file without one. A file
-that is empty after that, or holds another line end or a NUL byte, is refused. On Linux and macOS its
-owner may read and write it, its group may only read it, and others get nothing: `0600`, `0400`,
+**A password file** holds the password alone, at most 4096 bytes. One final line end, LF or CRLF, is removed,
+as `echo` and secret stores often add one; every other byte is kept, spaces included. A file that begins with
+a UTF-8 byte order mark, which some Windows editors write, is refused: save it without one. A file that holds
+nothing, or only that line end, is refused as holding no password. A file that holds another line end
+or a NUL byte is refused as an invalid one-line password file. On Linux and macOS its owner may read
+and write it, its group may only read it, and others get nothing: `0600`, `0400`,
 `0640` and `0440` are accepted, and `0644`, `0444` and `0660` are refused.
 
 Both files are opened through links, and must be regular files.
