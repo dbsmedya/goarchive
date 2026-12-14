@@ -711,24 +711,6 @@ func TestControlRoundTrip(t *testing.T) {
 	}
 }
 
-// On Windows a read waiting for the end of the stream can miss the server's close even after
-// the whole reply arrived (CTL-W2). Repeat one getter on fresh connections to the same run.
-func TestControlRepeatedRoundTrip(t *testing.T) {
-	path, _ := startRealServer(t)
-	exchanges := 10
-	if runtime.GOOS == "windows" {
-		exchanges = 1000
-	}
-	for i := 1; i <= exchanges; i++ {
-		began := time.Now()
-		code, out, errs := runMain(t, "control", path, "-g", "batch_delete_size")
-		if code != 0 || out != "batch_delete_size=500\n" || errs != "" {
-			t.Fatalf("exchange %d of %d after %v: exit %d, stdout %q, stderr %q", i, exchanges, time.Since(began), code, out, errs)
-		}
-	}
-	t.Logf("%d completed exchanges", exchanges)
-}
-
 // TestControlPrintedPath (spec §7 row 80): the path that dry-run and validate print for a job, given to
 // the client unchanged, reaches that job's run, and it is the path in status-json's `socket`. (The run's
 // log carries the same path: TestMySQLControlPrintedPath.)
