@@ -17,7 +17,7 @@ import (
 // order they open, and every statement is recorded with its connection's number ("c2 exec"). The diagnostic session
 // read (diagnosticSessionSQL, whatever its columns) is answered from session by expression. After the k-th INSERT the
 // connection that ran it holds warnings[k], or the INSERT fails with fails[k]; a connection's held warnings answer
-// SHOW COUNT(*) WARNINGS and SHOW WARNINGS on it.
+// SHOW COUNT(*) WARNINGS in full and SHOW WARNINGS up to the session's max_error_count.
 type insertDB struct {
 	mu       sync.Mutex
 	opened   int
@@ -141,8 +141,12 @@ func (c *insertConn) QueryContext(_ context.Context, query string, _ []driver.Na
 	case query == diagnosticDetailsSQL:
 		c.db.record(c.n, "details")
 		f.mu.Lock()
+		limit := f.session["@@SESSION.max_error_count"].(int64)
 		var rows [][]driver.Value
-		for _, d := range f.held[c.n] {
+		for i, d := range f.held[c.n] {
+			if int64(i) >= limit {
+				break
+			}
 			rows = append(rows, []driver.Value{d.Level, int64(d.Code), d.Message})
 		}
 		f.mu.Unlock()
