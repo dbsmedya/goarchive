@@ -312,7 +312,7 @@ reset.
 | `replication.servers[].certifier_queue_within` | The same for the certification queue |
 | `replication.servers[].tolerance` | The tolerance the verdict was judged by |
 | `replication.servers[].checked_at` | When the server was probed; `null` until it is |
-| `changes` | How many runtime changes this run has accepted |
+| `changes` | Counts each socket request that changes a setting, sets or clears the socket pause, or initiates a stop |
 
 `status` says the same as these fields, for a person: a summary line, then the content in labelled lines (the
 build and its protocol, the times, whether a stop was requested, the pause inputs and the sentinel file, the
@@ -441,6 +441,9 @@ The socket is protected by its directory and by a check of who connects.
   socket's mode, and the same-user rule, since there are no peer credentials; a change is logged without a
   user id. The rules that keep another run's or another program's file from being removed are the same on
   every platform.
+- **Keep `control.socket_dir` on a local file system.** A Unix socket answers only on the host that
+  created it. If hosts share a directory without sharing locks, a second start on another host can
+  mistake a refused connection for a stale socket and remove a live run's socket path.
 - **Do not put `socket_dir` in a directory that is cleaned by age**, or exclude it from the cleaner. The
   run checks once a minute that its directory, its lock and its socket are still the ones it created; if one
   was removed or replaced it logs it loudly, once, and repairs nothing: it does not create a new lock or
