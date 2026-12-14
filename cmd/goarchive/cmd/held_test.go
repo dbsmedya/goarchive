@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,12 +11,16 @@ import (
 
 	dbsrepl "github.com/dbsmedya/dbsgomysql/pkg/replication"
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/dbsmedya/goarchive/v3/internal/config"
+	"github.com/dbsmedya/goarchive/v3/internal/database"
+	"github.com/dbsmedya/goarchive/v3/internal/logger"
 )
 
 // A run that the server held while a newly elected primary applied its backlog, and that the session's
 // wait_timeout then ended with error 3781, is reported as a named stop with its remedy, whichever statement
 // returned it (spec §4.2 rule 3, §4.7; GR C4). One shared helper, applied before any output drops the error's
-// chain: the closing log entry, the command's diagnostic and validate's line for a job show the same text.
+// chain, identifies the stop. The closing entry, diagnostic and validate's line all keep the cause.
 
 const heldStop = "the server held a statement of this run while a newly elected Group Replication primary applied its backlog, " +
 	"and the session's wait_timeout passed first (MySQL error 3781). The statement did not run. " +
@@ -185,10 +190,11 @@ func TestTheDiagnosticShowsTheNamedStop(t *testing.T) {
 	started, diagJSON = true, nil
 	t.Cleanup(func() { started, diagJSON = savedStarted, savedJSON })
 	var stderr bytes.Buffer
-	if code := finish(fmt.Errorf("engine: batch 4: %w", err3781()), &stderr); code != exitFailed {
+	cause := fmt.Errorf("engine: batch 4: %w", err3781())
+	if code := finish(cause, &stderr); code != exitFailed {
 		t.Errorf("exit code = %d, want %d", code, exitFailed)
 	}
-	if got, want := stderr.String(), "Error: "+heldStop+"\n"; got != want {
+	if got, want := stderr.String(), "Error: "+heldStop+" Cause: "+cause.Error()+"\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	stderr.Reset()
@@ -202,8 +208,9 @@ func TestTheDiagnosticShowsTheNamedStop(t *testing.T) {
 // that no longer holds the cause, so the named stop is applied where each failure is printed.
 func TestValidateShowsTheNamedStopOnTheFailingJob(t *testing.T) {
 	var out bytes.Buffer
-	printFailure(&out, fmt.Errorf("read the source's Group Replication state: %w", err3781()))
-	if got, want := out.String(), "   FAILED: "+heldStop+"\n\n"; got != want {
+	cause := fmt.Errorf("read the source's Group Replication state: %w", err3781())
+	printFailure(&out, cause)
+	if got, want := out.String(), "   FAILED: "+heldStop+" Cause: "+cause.Error()+"\n\n"; got != want {
 		t.Errorf("held job's line = %q, want %q", got, want)
 	}
 	out.Reset()
@@ -242,13 +249,14 @@ func TestEveryPlaceThatPrintsAFailureShowsThe3797Stop(t *testing.T) {
 	if code := finish(cause, &stderr); code != exitFailed {
 		t.Errorf("exit code = %d, want %d", code, exitFailed)
 	}
-	if got, want := stderr.String(), "Error: "+heldBeforeStop+"\n"; got != want {
+	if got, want := stderr.String(), "Error: "+heldBeforeStop+" Cause: "+cause.Error()+"\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 
 	var out bytes.Buffer
-	printFailure(&out, fmt.Errorf("read the source's Group Replication state: %w", err3797()))
-	if got, want := out.String(), "   FAILED: "+heldBeforeStop+"\n\n"; got != want {
+	preflight := fmt.Errorf("read the source's Group Replication state: %w", err3797())
+	printFailure(&out, preflight)
+	if got, want := out.String(), "   FAILED: "+heldBeforeStop+" Cause: "+preflight.Error()+"\n\n"; got != want {
 		t.Errorf("held job's line = %q, want %q", got, want)
 	}
 	if strings.Contains(out.String(), "3781") || strings.Contains(out.String(), "newly elected Group Replication primary applied its backlog, and the session") {
@@ -258,6 +266,63 @@ func TestEveryPlaceThatPrintsAFailureShowsThe3797Stop(t *testing.T) {
 	printFailure(&out, fmt.Errorf("engine: batch 1: %w", err3781()))
 	if strings.Contains(out.String(), "3797") {
 		t.Errorf("the 3781 line carries the 3797 message: %q", out.String())
+	}
+}
+
+// Only a named stop needs a separate cause in the JSON diagnostic. The text of a
+// timeout with a configured budget already includes the statement's own error.
+func TestTheJSONDiagnosticKeepsTheCause(t *testing.T) {
+	var buf bytes.Buffer
+	log, err := logger.New(&config.LoggingConfig{Level: "info", Format: "json", Output: "stderr"}, logger.Options{Stderr: &buf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedStarted, savedJSON := started, diagJSON
+	started, diagJSON = true, log
+	t.Cleanup(func() {
+		started, diagJSON = savedStarted, savedJSON
+		_ = log.Close()
+	})
+
+	other := fmt.Errorf("engine: batch 4: %w", &mysql.MySQLError{Number: 1290, Message: "read-only"})
+	read := &oneStage{"batch 2", database.OnEndpoint(database.EndpointSource, fmt.Errorf("engine: root fetch on r: %w", err3024()))}
+	timed := withExecutionTimes(read, executionTimes{source: 1000, destination: 3000})
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantError string
+		wantCause bool
+	}{
+		{"3781", &oneStage{"batch 4", fmt.Errorf("engine: insert into order_items: %w", err3781())}, heldStop, true},
+		{"3797", fmt.Errorf("engine: batch 2: begin the copy transaction: %w", err3797()), heldBeforeStop, true},
+		{"1290", other, other.Error(), false},
+		{"3024", timed, read.Error() + " (configured source.max_execution_time=1000 ms)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf.Reset()
+			var stderr bytes.Buffer
+			if code := finish(tc.err, &stderr); code != exitFailed || stderr.Len() != 0 {
+				t.Errorf("finish returned %d with stderr %q, want %d and empty stderr", code, stderr.String(), exitFailed)
+			}
+			if !strings.HasSuffix(buf.String(), "\n") || strings.Count(buf.String(), "\n") != 1 {
+				t.Fatalf("diagnostic = %q, want one JSON line", buf.String())
+			}
+			var entry map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry["msg"] != "Command failed" || entry["error"] != tc.wantError {
+				t.Errorf("entry = %v, want Command failed with error %q", entry, tc.wantError)
+			}
+			cause, has := entry["cause"]
+			if tc.wantCause {
+				if cause != tc.err.Error() {
+					t.Errorf("cause = %v, want %q", cause, tc.err.Error())
+				}
+			} else if has {
+				t.Errorf("unexpected cause field in %v", entry)
+			}
+		})
 	}
 }
 

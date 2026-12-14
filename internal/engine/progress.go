@@ -323,8 +323,8 @@ func (s progressSnapshot) percent() float64 {
 	return float64(s.done) / float64(s.total) * 100
 }
 
-// eta is the time left, when one can be told: a completed run has none left; before the first root, or
-// past the estimate, no time can be told (PRC-1).
+// eta reports the time left when the rate is known and the result fits in a duration.
+// A completed run has no time left. Past the estimate the ETA is unknown (PRC-1).
 func (s progressSnapshot) eta() (time.Duration, bool) {
 	switch {
 	case s.completed:
@@ -334,11 +334,14 @@ func (s progressSnapshot) eta() (time.Duration, bool) {
 	}
 	// Roots per running time, so startup and recovery do not slow the estimate.
 	rate := float64(s.done) / float64(s.running)
-	return time.Duration(float64(s.remaining()) / rate).Truncate(time.Second), true
+	ns := float64(s.remaining()) / rate
+	if math.IsNaN(ns) || ns >= 1<<63 {
+		return 0, false
+	}
+	return time.Duration(ns).Truncate(time.Second), true
 }
 
-// etaString: paused, then completed, then calculating, then unknown past the estimate, then the
-// estimate.
+// etaString gives paused, completed and calculating precedence over the ETA or "unknown".
 func (s progressSnapshot) etaString() string {
 	switch {
 	case s.pausedReason != "":
@@ -351,7 +354,10 @@ func (s progressSnapshot) etaString() string {
 		// Past the estimate, the run is not done: no time can be told (PRC-1).
 		return "unknown"
 	}
-	d, _ := s.eta()
+	d, known := s.eta()
+	if !known {
+		return "unknown"
+	}
 	return d.String()
 }
 

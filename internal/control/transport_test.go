@@ -137,6 +137,9 @@ func isTimeout(err error) bool {
 // replies and closes with the second unread. The client always gets the whole reply; what
 // follows is a reset on Linux and a clean end of stream on macOS.
 func TestCloseWithInputUnread(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	path := filepath.Join(shortDir(t), "close.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {

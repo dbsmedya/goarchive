@@ -430,12 +430,24 @@ full), before anything is logged or deleted. The one exception: under `verificat
 conversions MySQL reports while still writing a changed value (codes 1264, 1265, 1292, 1366) are
 accepted and counted in the run report; the source originals may then be deleted.
 
-One INSERT carries at most as many rows as the session keeps warnings for (`max_error_count`,
-1024 by default), and within MySQL's 65,535 placeholders, so every condition can be read back: a
-5,000-row chunk of a 13-column table becomes INSERTs of 1024, 1024, 1024, 1024 and 904 rows in
-the same transaction, when each fits the packet (below). Each copy reads the session's `sql_notes`,
-`sql_mode`, `max_error_count` and `max_allowed_packet` first and refuses facts it cannot prove.
+GoArchive limits each INSERT to `max_error_count` rows (1024 by default) and 65,535 placeholders.
+At the default, a 5,000-row chunk of a 13-column table becomes INSERTs of 1024, 1024, 1024, 1024
+and 904 rows in the same transaction when each fits the packet (below). Each copy reads the
+session's `sql_notes`, `sql_mode`, `max_error_count` and `max_allowed_packet` first and refuses
+facts it cannot prove.
 DATE, DATETIME and TIMESTAMP values are read and copied as SQL text, never normalized.
+
+MySQL keeps at most `max_error_count` warnings per statement. One row can raise several warnings,
+for example when MySQL converts values in two columns. If the list is incomplete, the copy fails
+with `INSERT_DIAGNOSTICS_UNPROVEN` even under `verification: none`.
+
+Raising `max_error_count` can also increase the number of rows in one INSERT.
+Divide the error's `count` by `rows` for the average warnings per row in that INSERT.
+For the next run, use the most warnings any one row can raise.
+Set `batch_size` to at most the session's `max_error_count` divided by that maximum, rounded down.
+Or set the destination's global `max_error_count` for new sessions to at least `batch_size` times
+that maximum. The limit is 65535.
+A smaller batch cannot help if one row alone exceeds the warning limit.
 
 Every key-addressed statement (copy read, verification, discovery, delete chunk) is checked the
 same way for warning 3170, the range optimizer's fall-back to a full scan: it fails the batch,

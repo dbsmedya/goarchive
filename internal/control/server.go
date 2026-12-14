@@ -34,7 +34,7 @@ type Options struct {
 	// Info is what the status says of the run that does not change.
 	Info Info
 	// Tracker, Gate and Shutdown are the status's other sources. Gate is nil for a run without the
-	// gate; Shutdown may be nil.
+	// gate. The stop command also reads Shutdown, which may be nil.
 	Tracker  TrackerSource
 	Gate     GateRecordSource
 	Shutdown ShutdownSource
@@ -221,7 +221,7 @@ func Start(o Options) (srv *Server, err error) {
 		info: o.Info, socket: s.sockPath, store: o.Store, tracker: o.Tracker,
 		gate: o.Gate, shutdown: o.Shutdown, now: time.Now,
 	}
-	s.cmds = newCommands(o.Store, view, o.Info.SentinelFile)
+	s.cmds = newCommands(o.Store, view, o.Shutdown, o.Info.SentinelFile)
 	s.em = newEmitter(o.Store, o.Sink, o.Banner)
 	s.em.start()
 	go s.acceptLoop()

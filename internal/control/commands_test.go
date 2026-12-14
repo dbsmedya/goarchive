@@ -21,7 +21,7 @@ import (
 var testView = fakeView{lines: []string{"job (archive): running"}, json: `{"protocol":1}`}
 
 func newCmds(store *tuning.Store, sentinel string) *commands {
-	return newCommands(store, testView, sentinel)
+	return newCommands(store, testView, nil, sentinel)
 }
 
 func (c *commands) do(line string) reply { return c.execute(line, testPeer) }
@@ -421,7 +421,7 @@ func TestStopCallsRequestStopOnce(t *testing.T) {
 // store.
 func TestStatusActions(t *testing.T) {
 	store, _ := newTestStore(t, archiveApplies)
-	c := newCommands(store, fakeView{lines: []string{"a", "b"}, json: `{"x":1}`}, "")
+	c := newCommands(store, fakeView{lines: []string{"a", "b"}, json: `{"x":1}`}, nil, "")
 	if r := c.do("status"); !r.ok || strings.Join(r.body, "|") != "a|b" {
 		t.Errorf("status = %+v, want the view's lines", r)
 	}

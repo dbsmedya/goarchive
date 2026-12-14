@@ -99,9 +99,9 @@ jobs:
       # A release ships a Windows binary, where a log file's mode sets only the read-only
       # attribute (GH #5: log files are created owner-only). The logger's tests run there too.
       # So do the control socket's platform tests (TEL-1): the lock, the stale-socket and
-      # identity checks, the path limit, and the probes of how Windows answers a connect and a
-      # close, which pin what the first Windows run measured; -v puts what the probes saw in the
-      # log. The client's tests (TEL-1 C7) run in the step after this one.
+      # identity checks, the path limit, and the probes of how Windows answers a connect.
+      # The close probe skips on Windows (CTL-W3). The -v flag logs what the probes saw.
+      # The client's tests (TEL-1 C7) run in the step after this one.
       - name: Logger and control tests
         run: go test ./internal/logger/ ./internal/control/... ./internal/controlpath/ -count=1 -v
 
@@ -111,8 +111,8 @@ jobs:
       - name: Control client tests
         run: go test ./cmd/goarchive/cmd/ -run TestControl -count=1 -v
 
-      # The credential files' tests (LGP-1): the login file's %APPDATA% location, a directory refused, and the
-      # reading rules shared with Unix. Windows checks no mode, and opens a file with a plain read-only open. A step of
-      # its own, for the reason above.
+      # The credential file tests cover the login file's %APPDATA% location, a directory refused,
+      # the drive-letter rule and an invalid file name for password_file, and the reading rules shared
+      # with Unix. Windows checks no mode and opens files read-only. A separate step for the reason above.
       - name: Credential file tests
         run: go test ./internal/jobspec/ -run TestCredentials -count=1 -v

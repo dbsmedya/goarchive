@@ -1,7 +1,6 @@
-// Package tuning is the run's settings store (TEL-1, spec §4.5 to §4.7): the six values an
-// operator may change while a run works, the socket pause and the stop request, as one
-// immutable snapshot that readers load without a lock and a single writer lock that
-// linearizes every change.
+// Package tuning is the run's settings store (TEL-1, spec §4.5 to §4.7): the eight values an
+// operator may change while a run works, the socket pause and the stop request, as one immutable
+// snapshot that readers load without a lock and a single writer lock that linearizes every change.
 //
 // The engine and the replication gate read the store; only the control server writes it. A
 // run without a control socket gets a store that never changes (Constant), so its behaviour is

@@ -68,7 +68,7 @@ func TestInsertRows(t *testing.T) {
 	for _, tc := range []struct{ want, columns, maxErrors, rows int }{
 		{1000, 10, 1024, 1000},
 		{1000, 100, 0, 655}, // 65,535 placeholders
-		{1000, 10, 64, 64},  // every condition of the statement must be retained
+		{1000, 10, 64, 64},  // max_error_count caps the number of rows per INSERT
 		{1, 70000, 1024, 1}, // never below one row
 		{500, 0, 0, 500},
 	} {
@@ -487,6 +487,47 @@ func insertRun(t *testing.T, maxErrorCount, packet int64, v jobspec.Verification
 	return fake, r, session, func(rows [][]any) error {
 		return r.insert(ctx, tx, session, "r", rows, map[string]map[uint16]uint64{})
 	}
+}
+
+func TestIncompleteInsertDiagnosticsReportStatementRows(t *testing.T) {
+	t.Run("incomplete list on the second INSERT", func(t *testing.T) {
+		fake, r, _, insert := insertRun(t, 3, 4<<20, jobspec.VerifyNone)
+		r.meta["r"] = types.ColumnMetadata{Names: []string{"id", "a", "b"}}
+		// Each of the last two rows raises two warnings. The session keeps only three.
+		fake.warnings[1] = []insertDiagnostic{
+			{"Warning", 1264, "Out of range value for column 'a' at row 1"},
+			{"Warning", 1264, "Out of range value for column 'b' at row 1"},
+			{"Warning", 1264, "Out of range value for column 'a' at row 2"},
+			{"Warning", 1264, "Out of range value for column 'b' at row 2"},
+		}
+		err := insert([][]any{{1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 999, 999}, {5, 999, 999}})
+		var sizes []int
+		for _, call := range fake.inserts {
+			sizes = append(sizes, strings.Count(call.query, "), (")+1)
+		}
+		if !slices.Equal(sizes, []int{3, 2}) {
+			t.Fatalf("INSERT sizes = %v, want [3 2]; err = %v", sizes, err)
+		}
+		de, ok := errors.AsType[*insertDiagnosticError](err)
+		if !ok || de.Identifier != "INSERT_DIAGNOSTICS_UNPROVEN" || de.Count != 4 || de.Retained != 3 {
+			t.Fatalf("got %v, want four warnings with three retained", err)
+		}
+		t.Log(err.Error())
+		const header = "INSERT_DIAGNOSTICS_UNPROVEN: table=r count=4 retained=3 rows=2:"
+		if !strings.HasPrefix(err.Error(), header) {
+			t.Errorf("want error starting with %q", header)
+		}
+	})
+
+	t.Run("complete list with a rejected condition", func(t *testing.T) {
+		fake, _, _, insert := insertRun(t, 3, 4<<20, jobspec.VerifyNone)
+		fake.warnings[0] = []insertDiagnostic{{"Warning", 1062, "Duplicate entry"}}
+		err := insert([][]any{{1, 1}})
+		de, ok := errors.AsType[*insertDiagnosticError](err)
+		if !ok || de.Identifier != "INSERT_DIAGNOSTIC_REJECTED" || strings.Contains(err.Error(), "rows=") {
+			t.Errorf("got %v, want INSERT_DIAGNOSTIC_REJECTED without rows=", err)
+		}
+	})
 }
 
 // TestEncodingAndWriterRules: every value is converted once, as the driver converts it, before the first INSERT of

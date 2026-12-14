@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,6 +17,14 @@ func planRow(id, table, rows, filtered, extra string) ExplainRow {
 // the root's capped at 1. The tables follow the plan shapes probed on db1 (Percona 8.4.11, sakila)
 // and on MySQL 8.0.40, 8.4, 9.7 and Percona 8.0, 9.7, plus the edge cases spec §3.2 names.
 func TestEstimateRoots(t *testing.T) {
+	// Eighteen factors of 10^18 overflow float64 before the root's filter applies.
+	overflowPlan := func(filtered string) []ExplainRow {
+		var plan []ExplainRow
+		for i := range 18 {
+			plan = append(plan, planRow("1", "p"+strconv.Itoa(i), "1000000000000000000", "100.00", ""))
+		}
+		return append(plan, planRow("1", "rental", "1", filtered, "Using where"))
+	}
 	for _, tc := range []struct {
 		name string
 		plan []ExplainRow
@@ -49,6 +59,18 @@ func TestEstimateRoots(t *testing.T) {
 		{"the table name in another case", []ExplainRow{planRow("1", "RENTAL", "38", "100.00", "")}, 38},
 		{"no filtered column", []ExplainRow{planRow("1", "rental", "38", "", "")}, 38},
 		{"rounded at the end", []ExplainRow{planRow("1", "rental", "3", "33.33", "")}, 1},
+		{"product at 2^63", []ExplainRow{
+			planRow("1", "customer", "4294967296", "100.00", ""),
+			planRow("1", "rental", "2147483648", "100.00", "")}, math.MaxInt64},
+		{"product above 2^63", []ExplainRow{
+			planRow("1", "customer", "4294967296", "100.00", ""),
+			planRow("1", "rental", "4294967296", "100.00", "")}, math.MaxInt64},
+		{"a later filter brings the product back into range", []ExplainRow{
+			planRow("1", "customer", "4294967296", "100.00", ""),
+			planRow("1", "rental", "4294967296", "100.00", ""),
+			planRow("1", "p", "1", "25.00", "Using where")}, 1 << 62},
+		{"infinite product", overflowPlan("100.00"), math.MaxInt64},
+		{"infinite product times a zero filter", overflowPlan("0.00"), 1},
 		{"a positive estimate is never 0", []ExplainRow{planRow("1", "rental", "1", "10.00", "")}, 1},
 		// filtered prints with two decimals, so 0.00 can be a positive selectivity: only a
 		// table-less plan proves the range empty (Codex MR review R1).

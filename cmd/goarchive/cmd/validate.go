@@ -139,9 +139,8 @@ func printControlLine(w io.Writer, doc *jobspec.Document, spec *jobspec.Spec, na
 	return true
 }
 
-// printFailure is validate's line for a job that failed, printed before the aggregate error drops the
-// job's cause (failureText: the named stop for MySQL error 3781 or 3797, the configured budget after error
-// 3024, the error's own text otherwise).
+// printFailure prints the job's failure before validate's aggregate error drops the cause.
+// A named stop includes the statement's own error on the same line.
 func printFailure(out io.Writer, err error) {
-	_, _ = fmt.Fprintf(out, "   FAILED: %s\n\n", failureText(err))
+	_, _ = fmt.Fprintf(out, "   FAILED: %s\n\n", failureLine(err))
 }

@@ -36,15 +36,14 @@ GoArchive takes a declared parent-child relation tree, discovers every dependent
 | Inspect INSERT conversion / truncation warnings before source deletion | ✅ [checked after every application-data INSERT](docs/README_OPERATIONS.md#insert-diagnostics-and-subdivision) | No built-in check in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
 | Crash recovery / resume | ✅ a per-root log; interrupted roots are finished at the next start | ❌ |
 | Protection against overlapping runs | ✅ a job lock on the destination and a `GET_LOCK` on every tree table on the source, checked before every commit, and a guard that refuses a run over a stopped job's unfinished work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking)) | `--pid` file on one host only; no server-side lock and no record of an interrupted run in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
-| Change settings during a run | ✅ over a private Unix socket: pause, stop, and change batch sizes (up to their starting values), sleeps, and the asynchronous replica lag tolerance (by its step rule) ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control)) | Options are read once at start; a `--sentinel` file (`--stop`) or a signal ends the run, in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
+| Change settings during a run | ✅ over a private Unix socket: pause, stop, and change batch sizes (up to their starting values), sleeps, the asynchronous replica lag tolerance and the two Group Replication queue bounds (by their step rule) ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control)) | Options are read once at start; a `--sentinel` file (`--stop`) or a signal ends the run, in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
 | Foreign key coverage check | ✅ blocks uncovered FKs | ❌ |
-| Composite primary keys | ✅ root and child, with composite foreign keys | ✅ |
-| Non-integer primary keys | ✅ root and child (string, UUID, DECIMAL, temporal); FLOAT/DOUBLE, ENUM/SET and BIT keys are refused | ✅ |
 | File / CSV output, `LOAD DATA INFILE` | ❌ | ✅ |
 | MyISAM sources / MySQL 5.x (EOL) | Unsupported; no support planned | ✅ |
 | Batched write mechanisms | Parameterized multi-row INSERT / chunked `DELETE … WHERE (key) IN (...)` | `LOAD DATA LOCAL INFILE` / range DELETE |
 | PXC flow control | ❌ | ✅ |
 | Group Replication monitoring | ✅ the replication gate holds the job while a member in a listed server's view is not `ONLINE` or its applier or certifier queue is over its bound ([Group Replication members](docs/README_GROUP_REPLICATION.md#group-replication-members)) | No Group Replication check in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver); `--check-replica-lag` reads an asynchronous replica's lag |
+| Group Replication failover | ✅ every source and destination connection to a member waits for a newly elected primary to apply its backlog before reading (`BEFORE_ON_PRIMARY_FAILOVER`); an archive or purge on a read-only source is refused before anything moves; a job on an `ONLINE` member is bound to the group, so a rerun on the new primary needs no re-bind; a multi-primary group is refused unless `--allow-multi-primary` accepts it ([Group Replication](docs/README_GROUP_REPLICATION.md)) | No `group_replication_consistency`, `read_only` or group-identity handling in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
 | Extensibility | ❌ | ✅ 9 plugin hooks |
 
 This comparison covers the reviewed pt-archiver v3.7.2 source linked above. GoArchive's
@@ -106,13 +105,13 @@ Complete end-to-end archive, purge, and copy-only workflows:
 - **Crash recovery** - Each batch's roots are logged in MySQL with their status; the next start finishes the roots an interrupted run left, then the run begins again at the start of the `where` range
 - **Composite and non-integer keys** - String, UUID, DECIMAL and temporal keys, single-column or composite, at the root and at every child
 - **Batch processing without long locks** - Configurable batch sizes and delays
-- **Group Replication** - Single-primary groups as the source or the destination: a job on a member is recorded under the group's name, so a failover needs no re-bind; read-only servers are refused before anything moves; every session is fenced against a newly elected primary's backlog; and the replication gate judges a listed member by what its group reports ([Group Replication](docs/README_GROUP_REPLICATION.md))
+- **Group Replication** - Single-primary groups as the source or the destination: a job on an `ONLINE` member is recorded under the group's name, so a failover needs no re-bind; an archive or purge on a read-only source, and any job on a `super_read_only` destination, are refused before anything moves; every source and destination session is fenced against a newly elected primary's backlog; and the replication gate judges a server listed as `type: group` by what its group reports ([Group Replication](docs/README_GROUP_REPLICATION.md))
 - **Replication gating** - Holds the job while any monitored replica is lagging, stopped, or unreachable, across a fleet of replicas and all their channels, then resumes the same run once they recover
 - **No overlapping runs** - Advisory locks on the source tables and the job, and a guard on stopped jobs' unfinished work, refuse any run on the same source data whose tables overlap a running job's, or those of a job that has not finished its work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking))
 - **Dry-run mode** - Runs preflight, counts the rows the `where` range matches (a read of the whole range on the source), reads the first batch of root keys and shows MySQL's plan for the root fetch and each table's discovery query; takes no lock and writes nothing
 - **Copy-only mode** - Replicate a relational subgraph to another server without ever deleting from source; with `resume: true`, a rerun skips the roots the job already copied
 - **Graceful shutdown** - SIGTERM/SIGINT handling stops cleanly at a batch boundary
-- **Runtime control and status** - Opt in per job, and a run listens on a private Unix socket: ask it for its state, counters and replication verdicts as text or JSON, pause or stop it, and slow it down or bring it back while it works (batch sizes, sleeps and the replication tolerance, within the limits the configuration sets). `goarchive control <socket-path> status` is the client, and the protocol is a documented, versioned contract, so a script or a collector needs no GoArchive binary ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control))
+- **Runtime control and status** - Opt in per job, and a run listens on a private Unix socket: ask it for its state, counters and replication verdicts as text or JSON, pause or stop it, and slow it down or bring it back while it works (batch sizes, sleeps, the replication tolerance and the Group Replication queue bounds, within the limits the configuration sets). `goarchive control <socket-path> status` is the client, and the protocol is a documented, versioned contract, so a script or a collector needs no GoArchive binary ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control))
 
 ## Quick Start
 
@@ -311,7 +310,10 @@ goarchive purge -c archiver.yaml --job purge_old_sessions
 | `internal/engine/` | The run loop for archive, purge and copy-only: startup, recovery, discovery, copy and verification, deletes |
 | `internal/tracking/` | The tracking schema, the job registry and binding, the per-job log |
 | `internal/database/` | Connection pools and their session settings |
-| `internal/replication/` | Replication gate on the library's replica status facts |
+| `internal/replication/` | Replication gate on the library's replica status and Group Replication facts |
+| `internal/control/` | A run's control socket: listener, protocol, commands and status |
+| `internal/controlpath/` | Where a run's control socket lives, and the checks on what is found there |
+| `internal/tuning/` | A run's runtime settings store: snapshots, ceilings and step rules |
 | `internal/lock/` | MySQL advisory locks |
 | `internal/logger/` | Structured logging with Zap |
 | `internal/types/` | Temporal column metadata and read contracts |
@@ -327,7 +329,7 @@ How to run every test layer: [tests/README.md](tests/README.md).
 
 ## Project Status
 
-- **Version**: `3.1.0-beta.1` (**prerelease**)
+- **Version**: `3.1.0-beta.2` (**prerelease**)
 - **Stable release**: `3.0.0` — the current production line.
 - **2.x**: fixes only; new features land in 3.x.
 - **Recommended for**: archival of cold MySQL data

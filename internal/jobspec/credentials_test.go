@@ -410,7 +410,7 @@ func TestCredentialsConfigRules(t *testing.T) {
 		{"a password_file beginning with ~", credFile(plainUser+"  password_file: ~/pw\n", plainUser), "source.password_file", "begins with ~"},
 		{"the old password kept as password_file", credFile(plainUser+"  password_file: "+credSecret+"\n", plainUser), "source.password_file", "is a relative path"},
 		{"the old password pasted into login_path", credFile("  login_path: "+credSecret+"\n", plainUser), "source.login_path", "holds no login path of that name"},
-		{"a missing password_file", credFile(plainUser+"  password_file: "+yamlString(filepath.Join(t.TempDir(), "absent"))+"\n", plainUser), "source.password_file", "cannot open password_file"},
+		{"a missing password_file", credFile(plainUser+"  password_file: "+yamlString(filepath.Join(t.TempDir(), credSecret))+"\n", plainUser), "source.password_file", "cannot open password_file: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			credRefuse(t, tc.yaml, tc.field, tc.cause)
@@ -441,7 +441,7 @@ func TestCredentialsConfigRules(t *testing.T) {
 }
 
 // TestCredentialsPasswordFileContent (spec §2.2, §3.3): the password is the file's bytes less one final LF or CRLF,
-// spaces kept; an empty result, or a CR, LF or NUL left after that, is not a one-line password file.
+// spaces kept. A leading byte order mark, an empty result and a remaining CR, LF or NUL are refused.
 func TestCredentialsPasswordFileContent(t *testing.T) {
 	for _, tc := range []struct{ name, content, want string }{
 		{"one final LF", "pw\n", "pw"},
@@ -454,17 +454,18 @@ func TestCredentialsPasswordFileContent(t *testing.T) {
 			wantCredentials(t, "source", d.Shared.Source, "u", tc.want)
 		})
 	}
-	for _, tc := range []struct{ name, content string }{
-		{"empty", ""},
-		{"a line end alone", "\n"},
-		{"two lines", credSecret + "\nsecond\n"},
-		{"a blank line at the end", credSecret + "\n\n"},
-		{"a final CR alone", credSecret + "\r"},
-		{"a NUL", credSecret + "\x00\n"},
+	for _, tc := range []struct{ name, content, cause string }{
+		{"a byte order mark", "\xEF\xBB\xBF" + credSecret + "\n", "byte order mark"},
+		{"empty", "", "holds no password"},
+		{"a line end alone", "\n", "holds no password"},
+		{"two lines", credSecret + "\nsecond\n", "not a one-line password file"},
+		{"a blank line at the end", credSecret + "\n\n", "not a one-line password file"},
+		{"a final CR alone", credSecret + "\r", "not a one-line password file"},
+		{"a NUL", credSecret + "\x00\n", "not a one-line password file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			yaml := credFile(plainUser+"  password_file: "+yamlString(passwordFile(t, tc.content))+"\n", plainUser)
-			credRefuse(t, yaml, "source.password_file", "not a one-line password file")
+			credRefuse(t, yaml, "source.password_file", tc.cause)
 		})
 	}
 }

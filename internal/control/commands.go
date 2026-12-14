@@ -22,11 +22,12 @@ type statusView interface {
 type commands struct {
 	store    *tuning.Store
 	view     statusView
+	shutdown ShutdownSource
 	sentinel string
 }
 
-func newCommands(store *tuning.Store, view statusView, sentinelFile string) *commands {
-	return &commands{store: store, view: view, sentinel: sentinelFile}
+func newCommands(store *tuning.Store, view statusView, shutdown ShutdownSource, sentinelFile string) *commands {
+	return &commands{store: store, view: view, shutdown: shutdown, sentinel: sentinelFile}
 }
 
 // execute carries out one request line for peer. The lexical form is judged first, then the name,
@@ -136,12 +137,18 @@ func (c *commands) resume(peer tuning.Peer) reply {
 }
 
 func (c *commands) stop(peer tuning.Peer) reply {
+	const already = "already stopping"
+	// A signal leaves the store's Stopping flag clear. Once the run is ending,
+	// let the store refuse the request even if a signal came first.
+	if c.shutdown != nil && c.shutdown.StopRequested() && !c.store.Ended() {
+		return okReply(already)
+	}
 	res, err := c.store.Stop(peer)
 	if err != nil {
 		return refused(err)
 	}
 	if res.Already {
-		return okReply("already stopping")
+		return okReply(already)
 	}
 	return okReply("stop requested: the batch in flight finishes, then the run stops")
 }

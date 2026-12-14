@@ -22,9 +22,9 @@ import (
 )
 
 // goarchive control: the client of a run's control socket (spec §4.9, §4.11). It spells one request
-// line, checks where it is about to connect, sends the line, reads the reply to the end and prints
-// it. The run judges every name; the client judges the shape of what it sends and the envelope of
-// what comes back, and nothing inside the body.
+// line, checks where it is about to connect, sends the line, closes its writing side, reads the
+// reply to the end and prints it. The run judges every name; the client judges the shape of what
+// it sends and the envelope of what comes back, and nothing inside the body.
 
 // controlLimits are the client's bounds (spec §4.11): how long it may take to connect, how long the
 // exchange may take once connected, and the longest reply it accepts, in bytes.
@@ -192,6 +192,11 @@ func (c controlClient) ask(path, line string) (string, error) {
 	_ = conn.SetDeadline(time.Now().Add(c.limits.exchange))
 	if _, err := io.WriteString(conn, line+"\n"); err != nil {
 		return "", c.exchangeError(path, err)
+	}
+	// On Windows a read waiting for EOF can miss the server's close if our writing side
+	// is still open (CTL-W2). Even if CloseWrite fails, the server may have replied already.
+	if unix, ok := conn.(*net.UnixConn); ok {
+		_ = unix.CloseWrite()
 	}
 	reply, err := io.ReadAll(io.LimitReader(conn, int64(c.limits.maxReply)+1))
 	if err != nil {

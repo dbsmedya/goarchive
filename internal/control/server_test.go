@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,13 +81,46 @@ func ask(t *testing.T, path, payload string) string {
 	t.Helper()
 	c, err := net.DialTimeout("unix", path, 5*time.Second)
 	if err != nil {
-		t.Fatalf("dial %s: %v", path, err)
+		t.Errorf("dial %s: %v", path, err)
+		return ""
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	_, _ = c.Write([]byte(payload))
-	b, _ := io.ReadAll(c)
-	return string(b)
+	if err := c.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Errorf("set socket deadline: %v", err)
+		return ""
+	}
+	writePayload(t, c, payload)
+	halfClose(t, c)
+	return string(readReply(t, c))
+}
+
+// The server may answer before reading or close with input unread. Leave the reply
+// to the caller to judge, but never accept a deadline in place of EOF (CTL-W2).
+func checkSocketDeadline(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("control socket deadline passed: %v", err)
+	}
+}
+
+func writePayload(t *testing.T, c net.Conn, payload string) {
+	t.Helper()
+	_, err := c.Write([]byte(payload))
+	checkSocketDeadline(t, err)
+}
+
+func halfClose(t *testing.T, c net.Conn) {
+	t.Helper()
+	if unix, ok := c.(*net.UnixConn); ok {
+		checkSocketDeadline(t, unix.CloseWrite())
+	}
+}
+
+func readReply(t *testing.T, c net.Conn) []byte {
+	t.Helper()
+	b, err := io.ReadAll(c)
+	checkSocketDeadline(t, err)
+	return b
 }
 
 func (f *fixture) ask(request string) string { return ask(f.t, f.path(), request+"\n") }
@@ -154,15 +188,13 @@ func TestRequestBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		if _, err := c.Write([]byte("batch_delete_size=100\n")); err != nil {
-			t.Fatal(err)
-		}
+		checkSocketDeadline(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+		writePayload(t, c, "batch_delete_size=100\n")
 		waitFor(t, "the first line to be accepted", func() bool { return f.store.Load().Revision == 1 })
 		// The server may already have replied and closed: this write, or the read, may fail as
 		// the platform does (spec §9 item 9). That is allowed; no wait for further input is added.
-		_, _ = c.Write([]byte("batch_size=1\n"))
-		b, _ := io.ReadAll(c)
+		writePayload(t, c, "batch_size=1\n")
+		b := readReply(t, c)
 		if reply := string(b); reply != "" && reply != "OK\nbatch_delete_size: 500 -> 100, from the next DELETE\n" {
 			t.Errorf("reply = %q, want only the first request's", reply)
 		}
@@ -181,38 +213,51 @@ func TestRequestBoundary(t *testing.T) {
 
 	t.Run("half close", func(t *testing.T) {
 		f := startFixture(t, archiveApplies)
+		const want = "OK\nbatch_size=1000\n"
 		for _, closeWrite := range []bool{true, false} {
 			c, err := net.Dial("unix", f.path())
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			checkSocketDeadline(t, c.SetDeadline(time.Now().Add(10*time.Second)))
 			began := time.Now()
-			if _, err := c.Write([]byte("batch_size=?\n")); err != nil {
-				t.Fatal(err)
-			}
+			writePayload(t, c, "batch_size=?\n")
 			if closeWrite {
 				if err := c.(*net.UnixConn).CloseWrite(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			b, _ := io.ReadAll(c)
+			var b []byte
+			if runtime.GOOS == "windows" && !closeWrite {
+				// With the writing side open Windows can miss EOF. Check that the server
+				// sends the whole answer without waiting for the end of input.
+				b = make([]byte, len(want))
+				n, err := io.ReadFull(c, b)
+				checkSocketDeadline(t, err)
+				b = b[:n]
+			} else {
+				b = readReply(t, c)
+			}
 			_ = c.Close()
-			if string(b) != "OK\nbatch_size=1000\n" || time.Since(began) > time.Second {
+			if string(b) != want || time.Since(began) > time.Second {
 				t.Errorf("close write %v: reply %q after %v, want the reply at once", closeWrite, b, time.Since(began))
 			}
 		}
 	})
 
 	t.Run("no LF", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows can miss the end of the client's input (CTL-W3)")
+		}
 		f := startFixture(t, archiveApplies, func(o *Options) { o.tune.connDeadline = 400 * time.Millisecond })
 		c, err := net.Dial("unix", f.path())
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = c.Write([]byte("batch_size=10"))
-		_ = c.(*net.UnixConn).CloseWrite()
-		b, _ := io.ReadAll(c)
+		checkSocketDeadline(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		writePayload(t, c, "batch_size=10")
+		halfClose(t, c)
+		b := readReply(t, c)
 		_ = c.Close()
 		if !strings.HasPrefix(string(b), "ERR malformed ") {
 			t.Errorf("a line with no LF and the end of input = %q, want ERR malformed", b)
@@ -225,10 +270,10 @@ func TestRequestBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		checkSocketDeadline(t, c.SetDeadline(time.Now().Add(5*time.Second)))
 		began := time.Now()
-		_, _ = c.Write([]byte("batch_size=10"))
-		b, _ = io.ReadAll(c)
+		writePayload(t, c, "batch_size=10")
+		b = readReply(t, c)
 		_ = c.Close()
 		if len(b) != 0 || time.Since(began) < 300*time.Millisecond {
 			t.Errorf("a line with no LF held open: reply %q after %v, want it closed at the deadline with no reply", b, time.Since(began))
@@ -242,6 +287,9 @@ func TestRequestBoundary(t *testing.T) {
 // TestOverLongLine (spec §7 row 11): a line above 4096 bytes is `ERR malformed`, never truncated
 // and run.
 func TestOverLongLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	f := startFixture(t, archiveApplies)
 	got := ask(t, f.path(), "batch_size="+strings.Repeat("1", 5000)+"\n")
 	if !strings.HasPrefix(got, "ERR malformed ") || strings.Count(got, "\n") != 1 || len(got) > 400 {
@@ -255,6 +303,9 @@ func TestOverLongLine(t *testing.T) {
 // TestRequestLimitIgnoresTailOverAConnection (Codex r5, the connection half of TestRequestLimitIgnoresTail): a valid first line with a tail that
 // takes the total above 4096 bytes is accepted and processed once.
 func TestRequestLimitIgnoresTailOverAConnection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can discard the reply on a reset with unread input (CTL-W3)")
+	}
 	f := startFixture(t, archiveApplies)
 	got := ask(t, f.path(), "pause\n"+strings.Repeat("x", 6000))
 	if !strings.HasPrefix(got, "OK\n") {
@@ -273,9 +324,9 @@ func TestSilentClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	checkSocketDeadline(t, c.SetDeadline(time.Now().Add(5*time.Second)))
 	began := time.Now()
-	b, _ := io.ReadAll(c)
+	b := readReply(t, c)
 	if took := time.Since(began); len(b) != 0 || took < 250*time.Millisecond || took > 3*time.Second {
 		t.Errorf("a silent client: %q after %v, want it closed with no reply at about 300 ms", b, took)
 	}
@@ -556,13 +607,12 @@ func TestTerminalUnsentRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	checkSocketDeadline(t, c.SetDeadline(time.Now().Add(5*time.Second)))
 	time.Sleep(50 * time.Millisecond) // accepted: its handler is waiting for the line
 	sum := f.srv.Ending()
-	if _, err := c.Write([]byte("batch_size=10\n")); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(c)
+	writePayload(t, c, "batch_size=10\n")
+	halfClose(t, c)
+	b := readReply(t, c)
 	if !strings.HasPrefix(string(b), "ERR ending ") {
 		t.Errorf("a setter sent after the terminal transition = %q, want ERR ending", b)
 	}
@@ -593,6 +643,31 @@ func TestStopOverTheSocket(t *testing.T) {
 	}
 	if got := f.ask("status-json"); !strings.Contains(got, `"state":"stopping"`) || !strings.Contains(got, `"stop_requested":true`) {
 		t.Errorf("status-json = %q, want stopping", got)
+	}
+}
+
+// TestSocketStopAfterSignal checks that a stop after a signal's stop request changes
+// nothing and that the ending refusal still takes precedence at the terminal transition.
+func TestSocketStopAfterSignal(t *testing.T) {
+	shutdown := &fakeShutdown{}
+	f := startFixture(t, archiveApplies, func(o *Options) { o.Shutdown = shutdown })
+	shutdown.set(true)
+	before := f.store.Load().Revision
+	if got := f.ask("stop"); got != "OK\nalready stopping\n" {
+		t.Errorf("stop after a signal = %q, want already stopping", got)
+	}
+	if got := f.store.Load().Revision; got != before {
+		t.Errorf("revision = %d, want %d", got, before)
+	}
+	if got := f.stops.calls(); got != 0 {
+		t.Errorf("RequestStop calls = %d, want 0", got)
+	}
+	f.srv.Drain()
+	if got := f.sink.messages(); len(got) != 0 {
+		t.Errorf("audit entries = %q, want none", got)
+	}
+	if got := f.ask("stop"); !strings.HasPrefix(got, "ERR ending ") {
+		t.Errorf("stop after the terminal transition = %q, want ERR ending", got)
 	}
 }
 

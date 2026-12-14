@@ -244,6 +244,14 @@ func failureText(err error) string {
 	return err.Error() + executionTimeout(err)
 }
 
+// failureLine keeps the statement's own error beside a named stop on a plain text line.
+func failureLine(err error) string {
+	if stop := heldStatementTimeout(err); stop != "" {
+		return stop + " Cause: " + err.Error()
+	}
+	return failureText(err)
+}
+
 // logOutcome writes a run's last log entry: how the run ended, with the binary's version (FLD-0)
 // and the report's counts when the engine returned one (GH #5). The closing block reaches stdout only with --progress, so
 // without this a log file, under file_only too, would end at the last batch, and a failed run

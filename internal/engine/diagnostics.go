@@ -38,6 +38,7 @@ type diagnosticKey struct {
 }
 
 type insertDiagnostics struct {
+	Rows            int // rows in this INSERT after all splits
 	Count, Retained uint64
 	ByKind          map[diagnosticKey]uint64
 	Preview         []insertDiagnostic
@@ -57,12 +58,17 @@ type diagnosticSession struct {
 type insertDiagnosticError struct {
 	Identifier, Table, Reason string
 	Count, Retained           uint64
+	Rows                      int // only for an incomplete list
 	Preview                   []insertDiagnostic
 	Cause                     error
 }
 
 func (e *insertDiagnosticError) Error() string {
-	message := fmt.Sprintf("%s: table=%s count=%d retained=%d: %s", e.Identifier, e.Table, e.Count, e.Retained, e.Reason)
+	message := fmt.Sprintf("%s: table=%s count=%d retained=%d", e.Identifier, e.Table, e.Count, e.Retained)
+	if e.Rows > 0 {
+		message += fmt.Sprintf(" rows=%d", e.Rows)
+	}
+	message += ": " + e.Reason
 	if e.Identifier == "INSERT_DIAGNOSTIC_REJECTED" {
 		message += fmt.Sprintf("; diagnostics=%v", e.Preview)
 	}
@@ -174,7 +180,7 @@ func classifyInsertDiagnostics(table string, v jobspec.Verification, d insertDia
 	reject := func(reason string) error {
 		return &insertDiagnosticError{Identifier: "INSERT_DIAGNOSTIC_REJECTED", Table: table, Reason: reason, Count: d.Count, Retained: d.Retained, Preview: d.Preview}
 	}
-	unproven := func(reason string) error {
+	unproven := func(reason string) *insertDiagnosticError {
 		return &insertDiagnosticError{Identifier: "INSERT_DIAGNOSTICS_UNPROVEN", Table: table, Reason: reason, Count: d.Count, Retained: d.Retained}
 	}
 	var sum uint64
@@ -185,7 +191,11 @@ func classifyInsertDiagnostics(table string, v jobspec.Verification, d insertDia
 		sum += n
 	}
 	if d.Count != d.Retained || sum != d.Retained {
-		return nil, unproven("incomplete diagnostic list; configure diagnostic retention or reduce INSERT size")
+		err := unproven("incomplete diagnostic list. Raising max_error_count can also enlarge the INSERT. " +
+			"Rerun with batch_size at most the session's max_error_count divided by the most warnings one row can raise (rounded down), " +
+			"or set the destination's global max_error_count for new sessions to at least batch_size times that maximum (limit 65535).")
+		err.Rows = d.Rows
+		return nil, err
 	}
 	accepted := map[uint16]uint64{}
 	for _, k := range sortedDiagnosticKeys(d.ByKind) {
@@ -204,9 +214,8 @@ func classifyInsertDiagnostics(table string, v jobspec.Verification, d insertDia
 // maxPlaceholders is MySQL's limit on the parameters of one prepared statement.
 const maxPlaceholders = 65535
 
-// insertRows is how many rows one INSERT of columns columns carries: at most want, within
-// the placeholder limit, and no more than the session retains conditions for, so every
-// condition of the statement can be read back.
+// insertRows caps the row count by the placeholder limit and any positive session max_error_count.
+// One row can raise several warnings, so the copy still checks the list for completeness.
 func insertRows(want, columns, maxErrorCount int) int {
 	n := want
 	if columns > 0 && n > maxPlaceholders/columns {
