@@ -3,6 +3,7 @@ package harness
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +42,12 @@ type gateStep struct {
 
 func loadGateVerify(t *testing.T) gateWorkflow {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "gate-verify.yml"))
+	return loadVerifyWorkflow(t, "gate-verify.yml")
+}
+
+func loadVerifyWorkflow(t *testing.T, name string) gateWorkflow {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +56,38 @@ func loadGateVerify(t *testing.T) gateWorkflow {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// Both parts must use the same image order because the summary pairs artifacts by job index.
+func TestPerconaVerifyGroupGates(t *testing.T) {
+	gate := loadGateVerify(t)
+	percona := loadVerifyWorkflow(t, "percona-verify.yml")
+	var pins []string
+	for _, image := range gate.Jobs["integration"].Strategy.Matrix.Image {
+		if strings.HasPrefix(image, "percona/percona-server:") {
+			pins = append(pins, image)
+		}
+	}
+	if len(pins) != 3 {
+		t.Fatalf("want three Percona pins in Gate verify, got %v", pins)
+	}
+	for _, pin := range pins {
+		if !slices.Contains(gate.Jobs["e2e"].Strategy.Matrix.Image, pin) {
+			t.Errorf("Gate verify's plain e2e job lacks %s", pin)
+		}
+	}
+	for _, name := range []string{"integration-group", "e2e-group"} {
+		job := percona.Jobs[name]
+		if got := job.Strategy.Matrix.Image; !slices.Equal(got, pins) {
+			t.Errorf("%s images %v, want Gate verify's Percona pins %v", name, got, pins)
+		}
+		if job.Env["TOPOLOGY"] != "group" || !reflect.DeepEqual(job.Steps, gate.Jobs[name].Steps) {
+			t.Errorf("%s must run the same group estate steps as Gate verify", name)
+		}
+	}
+	if len(percona.Jobs) != 4 || !strings.Contains(percona.Jobs["summary"].step(t, "Summarize").Run, `evidence "$TARGET_SHA" 0 0 3`) {
+		t.Error("want target, both group jobs and a summary requiring only three group gates")
+	}
 }
 
 // step returns the first step of j whose name starts with prefix.
@@ -173,8 +211,8 @@ func TestGateVerifyServerVersionComesFromTheTopology(t *testing.T) {
 }
 
 // TestTheGroupMatrixRowStays: the matrix keeps its `group_replication_source` row beside the group gate
-// (spec §9): the row runs the unfinished-work guard tests on a throwaway pair, the gate runs the estate's
-// whole suite.
+// (spec §9). The row selects unfinished-work guard and lock tests on a throwaway pair.
+// The gate runs the estate's full suite.
 func TestTheGroupMatrixRowStays(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "envmatrix", "rows.tsv"))
 	if err != nil {

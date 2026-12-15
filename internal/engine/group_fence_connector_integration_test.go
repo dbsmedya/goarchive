@@ -5,11 +5,15 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
 
 	dbsrepl "github.com/dbsmedya/dbsgomysql/pkg/replication"
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/dbsmedya/goarchive/v3/internal/testestate"
 )
@@ -30,20 +34,31 @@ func sessionOf(value string) map[string]string {
 // sessionConsistency reads the session group_replication_consistency of one connection of db, and the connection's id.
 func sessionConsistency(t *testing.T, db *sql.DB) (value string, id int64) {
 	t.Helper()
-	ctx := context.Background()
+	value, id, err := readSessionConsistency(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value, id
+}
+
+func readSessionConsistency(ctx context.Context, db *sql.DB) (value string, id int64, err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		t.Fatalf("a connection was not handed out: %v", err)
+		// Only a read on a handed-out connection can qualify for the retry after KILL.
+		return "", 0, fmt.Errorf("a connection was not handed out: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
 	got, err := dbsrepl.NewInspector(conn).GroupConsistency(ctx)
-	if err != nil || !got.SessionConsistencyKnown {
-		t.Fatalf("read the session's group_replication_consistency: %v (known %v)", err, got.SessionConsistencyKnown)
+	if err != nil {
+		return "", 0, fmt.Errorf("read the session's group_replication_consistency: %w", err)
+	}
+	if !got.SessionConsistencyKnown {
+		return "", 0, errors.New("the session's group_replication_consistency is unknown")
 	}
 	if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&id); err != nil { // harness read: no fact
-		t.Fatal(err)
+		return "", 0, fmt.Errorf("read the connection id: %w", err)
 	}
-	return got.SessionConsistency, id
+	return got.SessionConsistency, id, nil
 }
 
 // TestMySQLTheFenceOnTheStatesOfThePlugin: a server without the plugin is left as it is (the session stays EVENTUAL and a
@@ -136,19 +151,29 @@ func TestMySQLAReplacementConnectionIsFencedBeforeItsFirstRead(t *testing.T) {
 	if _, err := killer.ExecContext(context.Background(), "KILL "+strconv.FormatInt(firstID, 10)); err != nil {
 		t.Fatalf("kill the pooled session: %v", err)
 	}
-	// the server removes the killed session at once; the pool's next use finds it gone and opens another
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		second, secondID := sessionConsistency(t, db)
+	// The pool can hand out the killed session once more before the server closes it.
+	// If its read fails (invalid connection), or its write fails before a byte is sent
+	// (driver.ErrBadConn), the driver closes it and the pool discards it. The next
+	// db.Conn opens a replacement, fenced before its first read.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sawDead := false
+	for ctx.Err() == nil {
+		second, secondID, err := readSessionConsistency(ctx, db)
+		if err != nil {
+			if !sawDead && (errors.Is(err, mysql.ErrInvalidConn) || errors.Is(err, driver.ErrBadConn)) {
+				sawDead = true
+				continue
+			}
+			t.Fatalf("read after killing connection %d: %v", firstID, err)
+		}
 		if secondID != firstID {
 			if second != fenceValue {
 				t.Errorf("the replacement connection (%d, after %d) reads %q before its first use, want %s", secondID, firstID, second, fenceValue)
 			}
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the pool still hands out connection %d after it was killed", firstID)
-		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	t.Fatalf("no replacement for killed connection %d within 30 seconds", firstID)
 }

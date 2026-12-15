@@ -105,7 +105,7 @@ docker exec <container> goarchive control /work/control/orders_archive.sock stat
   than one of an action, `-s` and `-g`; a repeated `-s` or `-g`, in the short or the long form; more than
   two arguments; a second argument containing `=` (use `-s <key>=<value>`); a `-s` value without `=`, or
   with an empty key or value; a `-g` key that is empty or contains `=`; a socket path over the platform's
-  limit; a request line over 4096 bytes or with a newline.
+  limit; a request line over 4096 bytes with its line feed, or one that contains a newline.
 
 **It checks where it is about to connect.** The run's same-user rule proves the client to the run;
 nothing in it proves the run to the client, and a client that connected to whatever is at a path would take
@@ -132,6 +132,10 @@ complete snapshot": a script that reads `status-json` parses the body as one JSO
 `protocol` field. A failure after the connection was made (exit 6 or 9) says nothing about the request: the
 run acts on the line before it replies, so a setter may have been applied. Read it back with `-g` or
 `status-json`.
+
+**Exit 9 has one cause that is the client's own.** The run answered `OK`, and the client could not write the
+body to its stdout. The message begins `could not write the reply`. The run accepted the request, so a setter
+was applied: only the output is missing.
 
 Run it as the OS user that runs the job ([Security](#security)). It reads no stdin, loads no file, opens
 no MySQL connection, and writes nothing but its output. Its exit codes are 0, 1 and 2 as for a run, and
@@ -171,6 +175,12 @@ number   = 1*digit [ "." 1*digit ]
   arrive without one, and a connection closed at the deadline with no reply if neither happens within it.
 - A client sends one line and nothing more. One that sends more may find the connection reset instead of
   closed cleanly, because the server closed with input unread; it must not rely on a clean close.
+- **On Windows, a client that breaks either rule may get no reply at all.** One that sends more than the run
+  reads, a second line or a line over 4096 bytes, can lose the reply to the reset. If its first line was a
+  request, the run acted on it all the same. One that ends its input without a line feed can find the
+  connection closed at the deadline, with no `ERR malformed`. Such a client reads the run's state back with
+  `status`, `status-json` or a getter. `goarchive control` sends one line with its line feed and nothing
+  after, so it meets neither.
 - **The reply** is `OK` and a body, or one line `ERR <reason> <message>`. Every line ends with a line feed
   and the server closes after the reply, so the end of the stream is the end of the reply. A reply whose
   last byte is not a line feed was cut inside a line; one cut exactly at a line boundary cannot be told
@@ -282,7 +292,7 @@ reset.
 | `hold.servers[].certifier_queue` | The same for the certification queue |
 | `hold.servers[].applier_queue_within` | For a group server, the bound its last probe was judged by, which can differ from the setting in force; `null` for an asynchronous server and for a server not probed |
 | `hold.servers[].certifier_queue_within` | The same for the certification queue |
-| `hold.servers[].tolerance` | The tolerance it was judged by |
+| `hold.servers[].tolerance` | The lag tolerance of the round that judged it, `seconds_behind_source_within`, in seconds. A group server carries the number too, and is not judged by it |
 | `hold.servers[].checked_at` | When it was last probed |
 | `counters.batches` | Batches completed |
 | `counters.roots` | Roots in completed batches |
@@ -313,7 +323,7 @@ reset.
 | `replication.servers[].certifier_queue` | The same for the certification queue |
 | `replication.servers[].applier_queue_within` | For a group server, the bound its last probe was judged by, which can differ from the setting in force between a change and the next probe; `null` for an asynchronous server and for a server not probed |
 | `replication.servers[].certifier_queue_within` | The same for the certification queue |
-| `replication.servers[].tolerance` | The tolerance the verdict was judged by |
+| `replication.servers[].tolerance` | The lag tolerance of the round that made the verdict, in seconds; `0` until the server is first probed. A group server carries the number too, and is not judged by it |
 | `replication.servers[].checked_at` | When the server was probed; `null` until it is |
 | `changes` | Counts each socket request that changes a setting, sets or clears the socket pause, or initiates a stop |
 
@@ -403,8 +413,9 @@ inside a batch's copy phase can be a while away, so a script retries on `step`. 
 the configured value needs no round. A bound configured at 0 rises by 1 per round: to follow a threshold
 upward, configure the bound you mean and not 0.
 
-A raise above the configured value is reported loudly, as the run banners are: one `WARNING:` line on
-stderr and a log entry, whatever the log level. The bounds' line names the group:
+A raise above the configured value is reported loudly, as the run banners are
+([Command flags](README_OPERATIONS.md#command-flags)): one `WARNING:` line on stderr and a log entry, whatever
+the log level, or one log entry on stderr when `logging.output` is `stderr`. The bounds' line names the group:
 
 ```text
 WARNING: group_applier_queue_within raised to 2000, above the configured 1000, over the control socket (uid 1000): members of the group may fall further behind before deletes hold.

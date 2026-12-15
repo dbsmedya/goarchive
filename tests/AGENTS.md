@@ -141,7 +141,7 @@ Use these only when a task asks for one layer; the gate runs them all in the rig
 | Unit (no database) | `go test ./... -count=1` | *Unit tests* |
 | Integration | `bash tests/scripts/run-tests.sh --setup --integration-only` | *Integration tests* |
 | E2E (Sakila) | `make e2e` | *Sakila E2E tests* |
-| Validation demos | `make e2e-examples` (needs a seeded estate) | *Validation demos — preflight MUST fail* |
+| Validation demos | `make e2e-examples` (needs a seeded estate) | *Validation demos — validate MUST fail* |
 
 `make e2e` is the whole E2E procedure (reset, seed, run). Run its individual steps only when a
 task says why.
@@ -152,13 +152,15 @@ Linux jobs, the matrix rows), the tests that skip there by design. A SKIP on tha
 is expected; a SKIP of any other test, or of a listed test in an environment that does not list it,
 is a finding and is reported by name with its reason.
 
-The full environment matrix and the gate on every supported image run on GitHub, not here
-(`tests/README.md` → *The full matrix runs on GitHub*, which says when each runs). They start by
-themselves on the dev→main pull request, and the coordinating agent reads their summary tables on
-that PR, holding the skips they count against `tests/README.md` → *Expected skips* (*GitHub Linux*
-and *GitHub matrix rows*). The coordinating agent, not the gate agent, pushes `verify/<sha7>` or `verify-gate/<sha7>`
-only for an ad hoc run the operator asks for. The same section says when a gate runs at all; a gate
-agent is given a SHA only when a change's local checks call for a full gate
+*Matrix verify* and *Gate verify* start on the dev→main pull request. The release coordinator
+starts *Percona verify* by hand on the dev→main pull request of each major release (x.y.0), on
+its head SHA. Prereleases and patch releases do not need it. See `tests/README.md` → *The full matrix runs on
+GitHub* for the jobs and triggers.
+
+The coordinating agent reads the summary tables and checks the skips against *GitHub Linux*
+and *GitHub matrix rows* in `tests/README.md` → *Expected skips*. Only the coordinating agent
+pushes `verify/<sha7>`, `verify-gate/<sha7>` or `verify-percona/<sha7>`, at the operator's request.
+A gate agent is given a SHA only when a change's local checks call for a full gate
 (`tests/README.md` → *Which checks a change needs*) or the operator asks for one.
 
 ## Measured baselines
@@ -167,25 +169,29 @@ Measured by their runners, never calculated from a diff. The coordinator updates
 after the runner reports; a gate agent never edits it. Each item holds its latest measurement
 only; the earlier ones are in this file's git history.
 
-- **Integration inventory, plain estate:** locally `PASS=2932 FAIL=0 SKIP=71`, measured by the
-  gate run `20261214T220645Z-19204` on 2026-12-14, at `1876cc4`. On GitHub
-  `PASS=2585 FAIL=0 SKIP=69` on each of the six images, measured by *Gate verify* run 44011678235
-  on 2026-11-17, at `0edaf64`, an earlier inventory. A local run's counts differ from GitHub's by
-  the tests that skip there (`tests/README.md` → *The full matrix runs on GitHub*). The runner counts every test the `integration` tag compiles, unit tests included, in
-  the product packages (`tests/harness` is not among them). Re-measure after adding or removing
-  tagged tests.
+- **Integration inventory, plain estate:** locally `PASS=2938 FAIL=0 SKIP=71`, measured by the
+  gate run `20261215T015837Z-69326` on 2026-12-15, at `da5e45e`. On GitHub
+  `PASS=2933 FAIL=0 SKIP=74` on each of six images, measured by
+  [Gate verify 49420037509](https://github.com/dbsmedya/goarchive/actions/runs/49420037509)
+  on 2026-12-14 UTC at `cdde187`. For platform differences see
+  [Expected skips](README.md#expected-skips). The runner counts every test the `integration`
+  tag compiles in the product packages, including unit tests. It excludes `tests/harness`.
+  Re-measure after adding or removing tagged tests.
 - **Gate duration:** the whole gate must finish within 900 s (15 min), a ceiling the verdict
-  checks from `run.tsv` (step 5). The last whole local gate took 665 s, on the local inventory
-  above (run `20261214T220645Z-19204`, at `1876cc4`).
+  checks from `run.tsv` (step 5). The last whole local gate took 608 s, on the local inventory
+  above (run `20261215T015837Z-69326`, at `da5e45e`).
 - **The group estate's gate (GRG-1):** the gate with `TOPOLOGY=group` and `tests/.env.group`
   loaded, as the two parts `run-gate.sh --part integration` and `--part e2e`. It has its own
   inventory and times: the 900 s ceiling above is the whole plain gate's, and the group estate's
-  integration stage runs one package at a time. On GitHub: `PASS=2688 FAIL=0 SKIP=13` on each of
-  the three images (*Gate verify* run 44011678235, at `0edaf64`). Locally (at `1919cbf`, 8.4.13, a
-  Mac, one part at a time): the integration part `PASS=2685 FAIL=0 SKIP=10` in 612 s (run
-  `20261116T225417Z-30688`), and the e2e part `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in
-  367 s (run `20261116T230455Z-49179`). The plain estate's e2e part took 321 s at the same SHA
-  (run `20261116T231136Z-55139`).
-- **Release verify on GitHub:** at `0edaf64` (2026-11-17), *Gate verify* run 44011678235 took
-  18 minutes for 20 jobs, and *Matrix verify* run 44011681638 took 17 minutes for 37 jobs, with
-  35 of 35 rows OK.
+  integration stage runs one package at a time. On GitHub, all three images had
+  `PASS=3037 FAIL=0 SKIP=17` in Gate verify 49420037509 at `cdde187`. Each of the nine
+  plain and group E2E jobs passed 14 working tests and six examples with zero failures.
+  On a Mac at `5b73ffa` with `percona/percona-server:8.4.11-11`, the parts ran separately.
+  Integration recorded `PASS=3036 FAIL=0 SKIP=14` in 587 s (run `20261215T011953Z-38303`); the
+  four tests that compile only on Linux are absent, and three that GitHub skips run. E2E recorded
+  `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in 368 s (run `20261215T013025Z-15658`).
+- **Release verification on GitHub** at `cdde187` on 2026-12-14 UTC. Gate verify 49420037509
+  passed 20 of 20 jobs in 17 min 21 s.
+  [Matrix verify 49420043433](https://github.com/dbsmedya/goarchive/actions/runs/49420043433)
+  finished with 39 of 39 jobs successful and all 37 rows OK. Attempt 2 took 3 min 14 s.
+  From the start of attempt 1 to the end of attempt 2, 23 min 29 s elapsed.

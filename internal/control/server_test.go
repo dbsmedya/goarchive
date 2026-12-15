@@ -41,7 +41,7 @@ func baseOptions(t *testing.T, f *fixture, applies tuning.Applicability) Options
 	o := Options{
 		Job: "job", Dir: f.dir, Euid: os.Geteuid(), Store: f.store,
 		Info: Info{
-			Version: "3.1.0", Job: "job", JobType: "archive", ConfigFile: "/etc/job.yaml",
+			Version: "0.0.0-test", Job: "job", JobType: "archive", ConfigFile: "/etc/job.yaml",
 			PID: os.Getpid(), StartedAt: time.Now(),
 		},
 		Tracker: f.tracker, Shutdown: &fakeShutdown{}, Sink: f.sink, Banner: f.banner.banner,

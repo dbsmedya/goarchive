@@ -37,9 +37,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # MySQL Shell's dump refuses a server newer than itself, so it matches the newest gate image;
-  # the same package as matrix-verify.yml's.
-  MYSQLSH_DEB: mysql-shell_9.7.1-1ubuntu24.04_amd64.deb
+  # Since 26.7, Oracle publishes one current MySQL Shell for supported server releases.
+  # Each calendar release supersedes the last. Pin it for reproducibility and advance
+  # the verification workflows together when adopting the next Shell release.
+  MYSQLSH_DEB: mysql-shell_26.10.0-1ubuntu24.04_amd64.deb
 
 jobs:
   target:
@@ -70,8 +71,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        # Exact releases, so a run is reproducible and MySQL Shell supports each one; move them
-        # forward deliberately, with MYSQLSH_DEB. The matrix's version rows keep floating tags.
+        # Pin server images for reproducible gates. Update them independently of Shell.
+        # The matrix's version rows keep floating tags.
         image:
           - mysql:8.0.40
           - mysql:8.4.11
@@ -132,8 +133,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        # Exact releases, so a run is reproducible and MySQL Shell supports each one; move them
-        # forward deliberately, with MYSQLSH_DEB. The matrix's version rows keep floating tags.
+        # Pin server images for reproducible gates. Update them independently of Shell.
+        # The matrix's version rows keep floating tags.
         image:
           - mysql:8.0.40
           - mysql:8.4.11

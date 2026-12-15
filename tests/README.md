@@ -3,15 +3,18 @@
 This directory is the **source of truth** for running GoArchive's unit,
 integration, and Sakila end-to-end (E2E) tests.
 
+Run the commands from the repository root. Use a dedicated test estate. `--setup` and
+`make e2e` remove its data volumes before seeding the databases.
+
 ## Overview
 
 | Test Type | Description | Command |
 |-----------|-------------|---------|
 | **Everything** | **The full gate, in the only correct order** | **`make gate`** |
 | **Unit** | Fast, in-memory; no DB required. Preflight stages consume injected `dbsgomysql` facts — see [Testing Reference](../docs/README_TESTING.md#unit-tests) | `go test ./... -count=1` |
-| **Integration** | Real-DB tests behind the `integration` build tag | `make test-integration`, or `./scripts/run-tests.sh --setup --integration-only` |
+| **Integration** | Real-DB tests behind the `integration` build tag | `bash tests/scripts/run-tests.sh --setup --integration-only`, or `make test-integration` on a seeded estate with [the environment loaded](#environment-variables) |
 | **Sakila E2E (working)** | Archive, purge, copy-only, interrupt/resume and control-socket runs that complete (tests 01, 03–09, 13–17 and 20) | `make e2e` (reset + seed + run) |
-| **Sakila E2E (demos)** | Configs that intentionally fail preflight (tests 02, 10, 11, 12, 18, 19) | `make e2e-examples` |
+| **Sakila E2E (demos)** | Expected `validate` refusals (tests 02, 10, 11, 12, 18, 19) | `make e2e-examples` |
 
 ### `make gate` — use this rather than assembling the steps
 
@@ -81,11 +84,11 @@ that is later removed leaves the containers pointing at files that no longer exi
 > INSERT, so a prior run's rows fail the next one with `Duplicate entry` (leftover state,
 > **not** a regression). They also DELETE from the source. `make e2e` reseeds first. The
 > integration tests create and drop their own schemas; a few read the seeded Sakila estate, so
-> run `./scripts/run-tests.sh --setup` once before running them with `go test` directly.
+> run `bash tests/scripts/run-tests.sh --setup` once before running them with `go test` directly.
 
 ### Which checks a change needs
 
-A full gate takes about nine minutes of the dedicated estate.
+For gate times and test counts, see [Measured baselines](AGENTS.md#measured-baselines).
 
 Every change runs `make check`, and the table below adds what its paths need. Each check runs where
 it tests something the change touched, once, on the commit that survives review.
@@ -100,8 +103,11 @@ run before the review is spent on a commit that does not ship.
 and CI on its pull request into `dev/goarchive-3.1`. A change's own branch runs only what the table
 below gives it. *Gate verify* and *Matrix verify* run for a prerelease only when one of its changes
 touches a statement GoArchive sends, a server variable it reads, the dbsgomysql pin or the estate;
-they run in full for the last beta or the release candidate and on the dev→main PR. A green gate
-or estate run stands across a later change to documents only.
+they run in full for the last beta or the release candidate and on the dev→main PR.
+A major release's (x.y.0) dev→main PR also runs *Percona verify*, by hand on its head SHA;
+prereleases and patch releases do not need it. A green gate or estate
+run stands across a later change to documents only. For dispatch instructions see
+[The full matrix runs on GitHub](#the-full-matrix-runs-on-github).
 
 **The change decides the checks.** A change needs every row that its diff from `dev/goarchive-3.1`
 touches, on its final commit; a mixed change needs the union:
@@ -111,7 +117,7 @@ touches, on its final commit; a mixed change needs the union:
 | Documentation only | `docs/`, `*.md`, comments | `make check` (its harness checks the links and the version sites) |
 | Static-check configuration | `.golangci.yml` | `make check` |
 | Tests only | `*_test.go` | `make check`, and the changed packages' tests under `-tags=integration` on the estate |
-| Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, the `Makefile`'s test targets | `make check`; a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. The matrix and gate runs are the dev→main PR's (*The full matrix runs on GitHub*) |
+| Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, `percona-verify.yml`, the `Makefile`'s test targets | `make check`. Also run a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. See [The full matrix runs on GitHub](#the-full-matrix-runs-on-github) for the PR and release runs. |
 | The estate and E2E | `tests/compose.yml`, `tests/compose.group.yml`, `tests/dot.env`, `tests/dot.env.group`, `tests/docker_files/`, `tests/e2e/`, `tests/configs/`, `tests/fixtures/`, `tests/sakila-db/` | `make check`, and the changed packages' tests under `-tags=integration` on the estate; a full local gate when `run-gate.sh` or a command it runs changed. The E2E runs are the dev→main PR's *Gate verify* |
 | Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the tests of the changed behaviour, by name, under `-tags=integration` on the estate where they need a server. The whole packages and the E2E run in the prerelease's one gate; the dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate on every image |
 | Build and packaging | the `Makefile`'s build and release targets, `Dockerfile`, `.dockerignore`, `.github/workflows/release.yml`, `docker.yml` | `make check`. The dev→main PR's CI, Docker, *Gate verify* and *Matrix verify* runs, and the release procedure's artifact checks |
@@ -128,8 +134,8 @@ change, and the change's local checks from the table, so the checks are planned 
 ## Sakila E2E Test Suite
 
 Twenty focused tests: fourteen working runs — six archives, four purges, two
-copy-onlys and two interrupt/resume tests — and six preflight-guardrail
-demonstrations. Seventeen run on Sakila; three (14–16) run on the **key-matrix
+copy-onlys and two interrupt/resume tests — and six validation
+demos. Seventeen run on Sakila; three (14–16) run on the **key-matrix
 fixture**, tables with the key types Sakila lacks.
 
 **Each test is a declaration file under `tests/e2e/<category>/`, grouped by the
@@ -157,7 +163,7 @@ through the real CLI.
 
 | Test | Config | Shape | What it exercises |
 |------|--------|-------|-------------------|
-| **01** | `test01_film_tree.yaml` | `film` → `film_text`, `film_actor`, `film_category`, `inventory` → `rental` → `payment` | The film tree, three levels deep, with the **composite-key** association tables `film_actor (actor_id, film_id)` and `film_category (film_id, category_id)`. 2.x refused it with `COMPOSITE_PK_CHECK`; 3.0 binds composite keys whole. Not a GDPR diamond: every table has one parent in the job. `film`'s DELETE trigger needs `--force-triggers`. |
+| **01** | `test01_film_tree.yaml` | `film` → `film_text`, `film_actor`, `film_category`, `inventory` → `rental` → `payment` | The film tree, three levels deep, with the **composite-key** association tables `film_actor (actor_id, film_id)` and `film_category (film_id, category_id)`. Not a GDPR diamond: every table has one parent in the job. `film`'s DELETE trigger needs `--force-triggers`. |
 | **03** | `test03_payment_batch.yaml` | `payment` (root, single-column key) | High-volume multi-batch copy→verify→delete (`batch_size=100`, `payment_id <= 2000`); `verification: count`, declared |
 | **04** | `test04_rental_payment.yaml` | `rental → payment` | 2-level tree archive (`rental_id <= 200`) in one full batch; non-diamond GDPR-shaped subtree; `verification: count` |
 | **05** | `test05_payment_verify_sha256.yaml` | `payment`, same slice as 03 | **`verification: sha256`**, declared explicitly — the A/B pair of 03 |
@@ -174,7 +180,7 @@ through the real CLI.
 
 > **03 and 05 are the same archive with different verification methods.** That is
 > deliberate: a failure in 05 alone isolates to the method. Keep them in step — if
-> you change one's slice or batch sizes, change the other's. 3.0's default method
+> you change one's slice or batch sizes, change the other's. The default method
 > is `sha256`, so 03, 04 and 07 declare `count`.
 
 > **Why test 06 purges half the table rather than a token slice.** Purge's
@@ -198,9 +204,9 @@ through the real CLI.
 > run, so the obvious assertions cannot distinguish *"resumed correctly"* from
 > *"never actually interrupted"* — and both sides of that window pass. What holds
 > them shut is an **exact** destination count at the interrupt point, the log's
-> statuses at that point, and one log-line assertion (`"Recovery: replaying"`,
-> which must be absent for 08 and present for 09). `tests/e2e/resume/README.md`
-> explains the mechanism in full; read it before touching either test.
+> statuses at that point and the second run's recovery checks. Test 08 expects no
+> replay. Test 09 matches the replay log and the `recovered` count to the pending
+> roots. See the [resume tests](e2e/resume/README.md).
 >
 > **05 is 08's uninterrupted control** — identical config, so a failure in 08 alone
 > isolates to the interrupt. Keep them in step, as with 03 and 05.
@@ -229,9 +235,6 @@ floor = (full batches) × sleep_seconds
 roots. A short last batch ends the run without a sleep; a full last batch is
 followed by one more fetch that finds nothing, so it sleeps. `delete_sleep_seconds`
 separates consecutive delete statements of a batch, so 5 statements mean 4 pauses.
-(2.x slept after every batch including a short last one, so five floors are one
-`sleep_seconds` lower on 3.0: 03 and 05 from 20.0, 06 from 16.2, 08 from 19.0, 09
-from 16.8.)
 
 | Test | rows | `batch_size` | full + last | batch sleep | delete sleep | **floor** |
 |---|---|---|---|---|---|---|
@@ -277,10 +280,8 @@ drives it, not to be asserted.
 **This is a one-sided bound, which is why it is safe to assert.** A slow or loaded
 machine can only push the measured time *up*, so it can never fail.
 
-**It is not a test of sleeping.** The floor encodes the run's *shape* — this job
-must process twenty batches with these pauses — so anything that changes that
-shape lands below it, **including causes nobody anticipated**, and it catches them
-while the command still exits 0 with entirely plausible output:
+The floor can catch a run that skipped work even when the command exits 0.
+Other work can mask a missing pause. Possible causes include the following.
 
 - a config that silently stopped being read, so the global defaults applied;
 - discovery returning fewer roots than the `where` slice implies;
@@ -288,19 +289,18 @@ while the command still exits 0 with entirely plausible output:
 - a resume path that skipped work it should have replayed;
 - a batch loop that ran once where it should have run twenty.
 
-That is the point. Each working test asserts on five **independent** axes, and the
-floor is the only one that needs no model of what the command means:
+Every working test checks the post-condition, verification, pacing and tracking tables.
+Multi-table tests also check referential integrity.
 
 | Assertion | Answers | Needs to know |
 |---|---|---|
 | post-condition | did **exactly** the right rows move, in the right direction | what the command does, and how many rows the slice holds |
-| verify stage | did verification run by the declared method, **over every copied row** | the report's `verified (<method>):` line |
+| verify stage | did verification run by the declared method, **over every copied row** | the closing `Run completed` log entry (`verification`, `verified` and `copied`) |
 | referential integrity | are the rows that moved **internally consistent** | the graph's parent→child edges |
-| **pacing floor** | **did the run have the size it was configured to have** | **only the config** |
+| **pacing floor** | **did the run last at least as long as the configured pauses** | **only the config** |
 | tracking tables | does **goarchive's own bookkeeping** agree the work is finished | the `ga_status` contract |
 
-> **The fifth axis asks a question the other four cannot.** All of them read user
-> data; this one reads `archiver_job_log_<id>`. A batch that copied and deleted but
+> **Tracking-table settlement** checks `archiver_job_log_<id>`. A batch that copied and deleted but
 > never reached its completion leaves the data perfect and the log still claiming
 > roots to replay — so the next run would replay them again. Every job type logs
 > every root it processes, so every working test asserts it: the root
@@ -329,11 +329,10 @@ latter includes the source
 reset, `validate` and `dry-run`, which dwarf the floor and would hide a lost
 throttle.
 
-### Validation demos — preflight MUST fail
+### Validation demos — validate MUST fail
 
-The runner **inverts** pass/fail for demos: a demo "passes" when `validate` fails
-with the *expected* error category. An unexpected `validate` **success** is the
-regression. (`EXPECTED FAILURE matched` in the log = good.)
+A demo passes when `validate` fails with the expected error category and any required
+detail. Test 12 fails at connection time. The other five reach preflight.
 
 | Test | Config | Expected error | Why |
 |------|--------|----------------|-----|
@@ -343,9 +342,6 @@ regression. (`EXPECTED FAILURE matched` in the log = good.)
 | **12** | `test12_same_database.yaml` | `SRC_DEST_IDENTITY_CHECK` | `source` and `destination` are both `127.0.0.1:3305/sakila`. Every command that opens both connections refuses at connection time, before preflight and before any tracking row is written: an archive into itself would verify the table against itself and delete the only copy (issue #13). The demo runs `validate`; `TestConnectRefusesSameDatabase_Integration` is the integration witness. |
 | **18** | `test18_film_tree_recipe.yaml` | `DELETE_TRIGGER_VISIBILITY_CHECK`, naming `film(unconfirmed)` | Test01's `film` tree, run as `ga3e2e_recipe`, an account the engine creates with the documented source recipe less `TRIGGER` (`SELECT, DELETE` on `sakila.*`, `PROCESS`) and drops after `validate`. MySQL lists a table's triggers only to an account holding `TRIGGER`, so this account cannot prove `film` has no DELETE trigger. The refusal arrives although `validate` runs with `--force-triggers`, which does not apply to it. |
 | **19** | `test18_film_tree_recipe.yaml` | `DELETE_TRIGGER_CHECK`, naming `film(del_film)` | The same tree and account, with `TRIGGER` added, and `validate` **without** `--force-triggers`: the account sees Sakila's DELETE trigger `del_film` and the job is refused. Every other E2E run passes `--force-triggers`, so this is the one place the refusal is shown on real data. The same account with `--force-triggers` passes (probed), so the trigger alone refuses it. |
-
-Test 01 was the fifth demo in 2.x, refused by `COMPOSITE_PK_CHECK`; 3.0 archives
-composite keys, so it is now a working archive.
 
 > **The `customer → rental → payment` (GDPR) shape is unrepresentable, and test 11
 > is the gate for that.** `payment` references **both** `customer` and `rental`, and
@@ -365,9 +361,8 @@ composite keys, so it is now a working archive.
 > becomes a child of the **root**, whatever its `foreign_key` says: writing `payment`
 > as a sibling of `rental` with `foreign_key: rental_id` pairs `rental_id` with the
 > root's key and is refused by `RELATION_KEY_CHECK` — a different defect from the
-> diamond. Nest the child under its parent. (Test 01's 2.x config listed
-> `inventory`, `rental` and `payment` flat; under 3.0 that is refused the same way,
-> so 3.0's config nests them.)
+> diamond. Nest the child under its parent. Test 01 nests `rental` under `inventory` and
+> `payment` under `rental`.
 
 ## Prerequisites
 
@@ -415,7 +410,7 @@ Default topology:
 
 #### Replication topology
 
-`run-tests.sh --setup` finishes by running `tests/scripts/setup-replication.sh`, which
+`bash tests/scripts/run-tests.sh --setup` finishes by running `tests/scripts/setup-replication.sh`, which
 attaches db3 to db1 so the replication-gate tests observe a real replica rather than a
 simulated one. Three things about it are worth knowing before you touch the estate:
 
@@ -439,6 +434,7 @@ simulated one. Three things about it are worth knowing before you touch the esta
 To reset the topology deliberately:
 
 ```bash
+set -a; source tests/.env; set +a
 tests/scripts/mysql-query.sh 3308 "STOP REPLICA;"
 tests/scripts/mysql-query.sh 3308 "RESET REPLICA ALL;"
 tests/scripts/setup-replication.sh          # re-attaches; safe to run twice
@@ -489,7 +485,7 @@ TOPOLOGY=group bash tests/scripts/run-tests.sh --setup --skip-docker   # seeds g
 go test -p 1 -tags=integration ./internal/... ./cmd/... -count=1       # the integration stage, with gr1 as the source, one package at a time
 ```
 
-(`run-tests.sh --setup` alone, without `--skip-docker`, resets the estate first, as it does for the plain one.)
+(`bash tests/scripts/run-tests.sh --setup` alone, without `--skip-docker`, resets the estate first, as it does for the plain one.)
 
 - **Run the stage one package at a time: `-p 1`.** `go test` runs the packages of a stage at the same time
   (that is its default), and on this estate a test changes what every other test writes to: a primary switch
@@ -510,8 +506,8 @@ go test -p 1 -tags=integration ./internal/... ./cmd/... -count=1       # the int
   belongs to its series: change the image with `make test-reset TOPOLOGY=group`. The setup loads the
   archive schema with the host's MySQL Shell (`scripts/dump_master.js`), which must support the server:
   a Shell 8.4.10 stops at that step against a 9.7.4 server ("Unsupported MySQL Server 9.7.4 detected,
-  please upgrade the MySQL Shell first"), and `run-tests.sh --setup` exits 1. The gate pins its images
-  for the same reason (*The full matrix runs on GitHub*, below).
+  please upgrade the MySQL Shell first"), and `run-tests.sh --setup` exits 1. For CI's Shell
+  pin see [The full matrix runs on GitHub](#the-full-matrix-runs-on-github).
 - **`tests/.env.group`** is `tests/.env` pointed at the group, plus the two other members
   (`TEST_GROUP_MEMBER{2,3}_{HOST,PORT,USER,PASSWORD}`) for tests that need them, and `REPL_SOURCE_HOST=gr1`,
   the name by which `gr-replica` reaches its source. The compose file takes its ports from the same
@@ -532,8 +528,8 @@ go test -p 1 -tags=integration ./internal/... ./cmd/... -count=1       # the int
 - **The members' memory limits (2 GB each, with Group Replication's message cache capped at 256M) suit the suites, not a transaction of 100 MB**: a
   member was killed by the kernel's OOM handling under one. A measurement that needs a very large
   transaction raises the limits first.
-- **The E2E suite runs here too** (`make e2e TOPOLOGY=group`, or `run-gate.sh --part e2e` with
-  `tests/.env.group` loaded). The config templates in `tests/configs/` name their servers' ports by
+- **The E2E suite runs here too** (`make e2e TOPOLOGY=group`, or `TOPOLOGY=group bash tests/scripts/run-gate.sh --part e2e`
+  with `tests/.env.group` loaded). The config templates in `tests/configs/` name their servers' ports by
   `${TEST_SOURCE_PORT}`, `${TEST_DEST_PORT}` and `${TEST_REPLICA_PORT}`, which the harness fills from the estate's env
   file, with the plain estate's ports (3305, 3307, 3308) when a variable is unset, so the plain estate renders
   what it always did. The validation demos that run as a limited source account (18 and 19) also grant it `SELECT`
@@ -553,27 +549,29 @@ go build -o bin/goarchive ./cmd/goarchive
 ```bash
 # Start Docker containers (db1/db2/db3), load Sakila into source, dump its
 # schema, and load that schema into the archive destination.
-./scripts/run-tests.sh --setup
+bash tests/scripts/run-tests.sh --setup
 ```
 
 ### Unit tests
 
 ```bash
-./scripts/run-tests.sh --unit-only          # or: go test ./... -count=1
+bash tests/scripts/run-tests.sh --unit-only          # or: go test ./... -count=1
 ```
 
 `make test` and `make test-unit` (which adds `-race`) are unit only as well: neither passes the
 `integration` tag.
 
-CI runs the unit tests in its **Check** job, and `internal/logger`'s again on Windows (**Logger on
-Windows**, `.github/workflows/ci.yml`): a release ships a Windows binary, where a log file's mode
-behaves differently. The same Windows step, **Logger and control tests**, runs the control socket's
-platform tests too (`internal/control`, `internal/controlpath`, with `-v` so that what the platform
-probes saw is in the log): the file lock, the identity of a socket file, a stale socket, the path
-limit, the home lookup, and how a connect and a close behave. A step of its own, **Credential file
-tests**, runs `internal/jobspec`'s `TestCredentials` tests: the login file's `%APPDATA%` location, a
-directory refused as a credential file, the drive-letter rule and an invalid file name for
-`password_file`, and the reading rules shared with Linux and macOS.
+CI runs the unit suite in **Check**. **Logger on Windows** has three test steps
+([ci.yml](../.github/workflows/ci.yml)).
+
+- **Logger and control tests** runs `internal/logger`, `internal/control/...` and
+  `internal/controlpath`. It checks log file modes, locks, socket identity, stale sockets,
+  path limits and home lookup. The connect probe runs. The close probe
+  (`TestCloseWithInputUnread`) skips on Windows (CTL-W3).
+- **Control client tests** runs `cmd/goarchive/cmd` with `-run TestControl`. It checks
+  exchanges and exit codes against a real server and test listeners.
+- **Credential file tests** runs `internal/jobspec` with `-run TestCredentials`. It covers
+  `%APPDATA%`, rejected paths and the file reading rules shared with Unix.
 
 The Windows job runs on every CI run for `main`. On a pull request into `dev/goarchive-3.1` it runs
 only when the change touches anything under `cmd/` or `internal/`, `go.mod`, `go.sum` or `ci.yml`
@@ -584,7 +582,7 @@ the Windows job). CI runs on pull requests into `main` and `dev/goarchive-3.1` a
 
 #### The control socket's platform tests
 
-These two packages hold the facts the control socket relies on, so some tests need a host that a plain
+`internal/control` and `internal/controlpath` hold the facts the control socket relies on, so some tests need a host that a plain
 `go test` does not give. A test that cannot run on its host skips with its reason; those are in
 [Expected skips](#expected-skips), with where each of them runs. The tests below do not skip: each is
 built for one platform, or takes the host as it is. Each is a unit test and needs no database.
@@ -678,7 +676,7 @@ Real-DB tests behind the `integration` build tag. `--setup` reseeds first so the
 destination starts empty (see the Overview note):
 
 ```bash
-./scripts/run-tests.sh --setup --integration-only
+bash tests/scripts/run-tests.sh --setup --integration-only
 ```
 
 A direct `go test` needs `-tags=integration`; without it the integration tests are not
@@ -706,8 +704,8 @@ reason and fails on a raw open in any other integration test file.
 
 #### Servers the suites share
 
-`go test` runs the packages of the integration stage at the same time, and they share the estate's servers. Four
-rules keep a test from meeting another's state:
+The plain estate runs integration packages in parallel. The group estate runs one package at a time.
+Packages share the servers in both cases. Four rules keep their state separate.
 
 - **On the plain estate no test changes a global of db1 or db2**, which every package's tests write to. A test
   that needs a read-only server uses db3 (below); a server setting a suite needs on its own throwaway server is
@@ -831,7 +829,7 @@ it; without it, it skips ([Expected skips](#expected-skips)).
 | `dynamic` | Takes a snapshot of the globals on a long-lived source/destination pair of `MX_IMAGE`, applies the row's `SET GLOBAL` to both servers (to the destination only when the setup starts with `dst:`), runs the suites, then restores the snapshot and compares it |
 | `init` | Starts a fresh pair with an extra `my.cnf` (for example `lower_case_table_names = 1`) |
 | `version` | Starts a fresh, unchanged pair of another image (Percona and Oracle, 8.0.40 to 9.7) |
-| `group` | Starts dbsgomysql's three-member Group Replication cluster (`envmatrix/group/`, copied unchanged from the pinned library) as the source, with a fresh destination, and runs only the unfinished-work guard tests. That is the row's own scope and not a limit of the group: no suite needs a table without a primary key on a group source (a group refuses to write one, and the suites write such tables only on a destination, a plain server here), and the whole inventory runs on a group in the group estate ([The group estate](#the-group-estate)) and in *Gate verify*'s group jobs |
+| `group` | Uses dbsgomysql's three-member Group Replication cluster as the source and a fresh plain server as the destination. The row selects [unfinished-work guard and lock tests](envmatrix/group/README.md). [The group estate](#the-group-estate) runs the full suites locally and in *Gate verify*. |
 
 ```bash
 make env-matrix                                   # every row
@@ -860,34 +858,52 @@ Run one row or a few locally while developing. The **full** matrix runs on GitHu
 *Matrix verify* workflow (`.github/workflows/matrix-verify.yml`), and the gate on every supported
 image through the *Gate verify* workflow (`.github/workflows/gate-verify.yml`). Both start by
 themselves on a pull request into `main` (the dev→main PR), on its head SHA; each new push to that
-PR starts a run and cancels the earlier one. Ad hoc runs start from a push of a branch, on the
-operator's request only:
+PR starts a run and cancels the earlier one.
+
+Run *Percona verify* (`.github/workflows/percona-verify.yml`) by hand on the dev→main PR of
+each major release (x.y.0, such as 3.1.0 or 3.2.0), on the PR's final head SHA, and keep its
+result with *Gate verify*'s and *Matrix verify*'s: all three green before the merge. It has no
+pull request trigger. Prereleases and patch releases do not need it.
+
+For a prerelease, use `workflow_dispatch` for the required workflows on `dev/goarchive-3.1` with the
+merge commit's full 40-character SHA as `sha`. For *Percona verify* supply the dev→main PR's
+head SHA. Before *Percona verify* reaches `main`, run it by pushing its verification
+branch. Push a verification branch only at the operator's request.
 
 ```bash
 git push origin <sha>:refs/heads/verify/<sha7>          # Matrix verify
 git push origin <sha>:refs/heads/verify-gate/<sha7>     # Gate verify
+git push origin <sha>:refs/heads/verify-percona/<sha7>  # Percona verify
 git push origin --delete verify/<sha7>                  # remove each branch after its run
 git push origin --delete verify-gate/<sha7>
+git push origin --delete verify-percona/<sha7>
 ```
 
-- **Jobs:** *Matrix verify* runs one job per `rows.tsv` row with one pair (`MX_PAIRS=1`), at most
-  14 at once, a target job and a summary: the rows plus two. *Gate verify* runs the gate on an
-  estate built from each of `mysql` 8.0.40, 8.4.11 and 9.7.1 and `percona/percona-server`
-  8.0.46-37, 8.4.11-11 and 9.7.1-1, pinned so MySQL Shell supports each (`GA_ESTATE_IMAGE` in
-  `compose.yml`), as two jobs per image that start together, its integration part and its e2e
-  part (`run-gate.sh --part`, above), and a target and a summary job: 14 jobs. It also runs the gate on the
-  group estate (`TOPOLOGY=group`, GRG-1): the same two parts on `mysql` 8.0.40, 8.4.11 and 9.7.1, one image per
-  series, six more jobs (20 in all). The matrix's `group_replication_source` row stays.
-- **Results:** each run page's summary is one table of every verdict (`envmatrix/gh-summary.sh`),
-  headed *Matrix verify* or *Gate verify* and the SHA. It is red when any job did not succeed,
-  when any row is not OK or is missing, when any gate is missing or lacks the evidence `make gate`
-  records for its SHA (above: `complete`, a clean tree, both exits 0), and when a run holds the
-  other workflow's jobs. A Gate verify image counts as a gate only when both its parts carry that
-  evidence, each naming its own part; an image with one part fails the run. The three group images are counted
-  apart (`gate-group-<part>-<n>`), on the same evidence, and the run is red when one lacks a part. Every job's
-  evidence directory is an artifact.
-  A gate's integration count is three passes short of a local one on a machine that has `socat`, with
-  three more skips: `TestSetupGracefulShutdown_TwoPhase` and `TestStopPhases` skip themselves where
+- **MySQL Shell** has followed a single release series for supported servers since 26.7.
+  CI pins Shell 26.10.0 for reproducibility. Advance `MYSQLSH_DEB` in all verification
+  workflows together when adopting the next calendar release. Server pins move independently.
+- **Jobs** depend on the workflow.
+  - *Matrix verify* runs one job per `rows.tsv` row with one pair (`MX_PAIRS=1`), at most
+    14 at once, plus a target and a summary job. The `group_replication_source` row
+    [selects guard and lock tests](envmatrix/group/README.md).
+  - *Gate verify* pins the plain estate (`GA_ESTATE_IMAGE`) to `mysql` 8.0.40, 8.4.11
+    and 9.7.1 and `percona/percona-server` 8.0.46-37, 8.4.11-11 and 9.7.1-1.
+    Each image runs integration and E2E as two jobs that start together
+    (`run-gate.sh --part`). The three MySQL images also run both parts on the group
+    estate (`TOPOLOGY=group`). With the target and summary that makes **20 jobs**.
+  - *Percona verify* runs both parts on the group estate using the same three Percona
+    pins as the plain gate. Update the pins together. Three integration jobs, three
+    E2E jobs, the target and the summary make **eight jobs**.
+- **Results** appear on the run page under *Matrix verify*, *Gate verify* or *Percona verify*
+  and the SHA. `envmatrix/gh-summary.sh` reports every verdict in one table. A failed job,
+  a missing or failed row, a missing or incomplete gate or an unexpected row or gate turns it red.
+  Each image needs both parts certified for that SHA, each naming its own part and recording
+  a clean tree, `PASS`, both exits 0, `complete` and `summary.txt`. Group gates count separately
+  (`gate-group-<part>-<n>`). *Percona verify* requires three group gates, zero plain gates and
+  zero rows. Each row and gate part uploads its evidence as an artifact.
+  Compare [measured counts](AGENTS.md#measured-baselines) on the same platform.
+  GitHub adds three skips compared with a local run with `socat`.
+  `TestSetupGracefulShutdown_TwoPhase` and `TestStopPhases` skip themselves where
   `CI=true`, which GitHub sets, and the `socat` subtest of `TestShellClientsReturnWhenTheServerCloses`
   skips because the integration job installs no `socat` ([Expected skips](#expected-skips),
   *GitHub Linux*).
@@ -895,8 +911,10 @@ git push origin --delete verify-gate/<sha7>
 
   | Run | When | Started by |
   |---|---|---|
-  | *Matrix verify* and *Gate verify* (with CI and Docker) | A pull request into `main`, the dev→main PR: when it opens, is reopened or is marked ready, and on each new push to it | GitHub |
-  | `verify/<sha7>`, `verify-gate/<sha7>` | An ad hoc run, on the operator's request, for the SHA the operator names | the coordinating agent |
+  | *Matrix verify* and *Gate verify* | A pull request into `main`, the dev→main PR: when it opens, is reopened or is marked ready, and on each new push to it | GitHub |
+  | *Matrix verify* and *Gate verify* by `workflow_dispatch` | On the prerelease merge commit when [the change or release stage requires it](#which-checks-a-change-needs) | Release coordinator |
+  | *Percona verify* by hand | The dev→main PR of each major release (x.y.0), on its final head SHA, by `workflow_dispatch` (by the verification branch until the workflow is on `main`); tracked with *Gate verify* and *Matrix verify* before the merge | Release coordinator |
+  | `verify/<sha7>`, `verify-gate/<sha7>`, `verify-percona/<sha7>` | At the operator's request for the specified SHA | Coordinating agent |
 
   The repository is public: a push publishes its commits, and deleting the branch does not
   unpublish them. A red run goes to the operator with its summary table and is never re-run to get
@@ -912,7 +930,7 @@ git push origin --delete verify-gate/<sha7>
 # The whole procedure — test-reset, then e2e-setup, then the working tests (01, 03–09, 13–17, 20)
 make e2e
 
-# Validation demos (02, 10, 11, 12, 18, 19) — preflight MUST fail. Needs a seeded estate.
+# Validation demos (02, 10, 11, 12, 18, 19) — validate must fail. Needs a seeded estate.
 make e2e-examples
 
 # The individual steps, if you know why you want one
@@ -920,9 +938,9 @@ make test-reset                          # 1. destroy
 make e2e-setup                           # 2. rebuild + seed
 make e2e-tests-must-run-after-setup      # 3. run; refuses unless step 2 ran
 
-# Target a single test
-./scripts/run-tests.sh --sakila -t 4                    # working rental→payment
-./scripts/run-tests.sh --sakila-examples -t 2           # FK-coverage demo
+# Target a single test on a fresh estate
+bash tests/scripts/run-tests.sh --setup --sakila -t 4           # working rental→payment
+bash tests/scripts/run-tests.sh --setup --sakila-examples -t 2  # FK-coverage demo
 ```
 
 > ⚠️ **Run E2E sequentially**, not concurrently with integration tests or other
@@ -930,7 +948,7 @@ make e2e-tests-must-run-after-setup      # 3. run; refuses unless step 2 ran
 > active connections from a concurrent run can block `DROP DATABASE` ("Failed to
 > reset source database"). Order: unit → integration → E2E working → E2E demos.
 
-Add `-v` to any command for verbose output.
+Add `-v` to `bash tests/scripts/run-tests.sh` for verbose output.
 
 ## Manual Testing Workflow
 
@@ -938,7 +956,9 @@ For interactive debugging, drive the CLI directly. These use working **Test 03**
 (`archive-payment-rows`); substitute test 04 (`archive-rental-payments`) the same way.
 
 ```bash
-./scripts/run-tests.sh --setup        # fresh databases first
+go build -o bin/goarchive ./cmd/goarchive
+bash tests/scripts/run-tests.sh --setup        # reset, seed and render the configs
+set -a; source tests/.env; set +a       # credentials for mysql-query.sh
 CFG=tests/configs/test03_payment_batch.yaml
 
 # 1. List jobs defined in the config
@@ -949,7 +969,7 @@ CFG=tests/configs/test03_payment_batch.yaml
 ./bin/goarchive plan --job archive-payment-rows --config "$CFG"
 
 # 3. Validate: connects and runs the job's preflight.
-#    Add --force-triggers when the schema has DELETE triggers (Sakila does).
+#    Test 03 touches only payment. The film tree needs --force-triggers.
 ./bin/goarchive validate --config "$CFG" --force-triggers
 
 # 4. Dry-run: preflight, then MySQL's plans for the first batch; changes nothing.
@@ -969,6 +989,7 @@ tests/scripts/mysql-query.sh 3307 \
 ```bash
 $ ./bin/goarchive validate --config tests/configs/test02_one_to_many.yaml --force-triggers
 [1/1] Job: archive-language-with-films (archive)
+   control socket: off
    FAILED: FK_COVERAGE_CHECK: Foreign key constraints not covered by relations (fatal for any ON DELETE rule):
   - film is referenced by: [sakila.film_actor (ON DELETE RESTRICT) sakila.film_category (ON DELETE RESTRICT) sakila.inventory (ON DELETE RESTRICT)]
 ```
@@ -979,26 +1000,25 @@ category (`FK_COVERAGE_CHECK`).
 ## Preflight Checks
 
 Every check, what it means and how to fix it: [Validation & Preflight](../docs/README_VALIDATION.md).
-The demos above pin six of them through the CLI; the rest are pinned by the `internal/preflight`
-integration tests on real facts.
+See the [validation demos](#validation-demos--validate-must-fail) for the checks exercised through the CLI.
 
 ## Test Output
 
 Each Sakila test prints a header and a verdict; per-test logs are written to
-`results/test_<n>.log`.
+`tests/results/test_<n>.log`. The assertions read the second run of a resume test
+from `test_<n>.run2.log` and the last run of a control test from `test_<n>.final.log`.
 
 - **Working test** → runs `validate → dry-run → <command>`, then **asserts the outcome**,
   and ends with `Result: PASS`.
 
-  Four assertions run after the command, and any one of them fails the test —
-  a resume test adds two more, described in `e2e/resume/README.md`: the
-  **interrupt preconditions**, checked between the two runs, and the
-  **tracking-table settlement** at the end:
+  Every working test checks verification, exact counts, pacing and tracking-table settlement.
+  Multi-table tests add a fifth check for orphans. [Resume tests](e2e/resume/README.md)
+  also check the state at interruption and which roots recovery replayed.
 
-  - **Verification must have covered every copied row, by the declared method** — the run
-    report's `verified (<method>):` line must list the same tables and rows as its `copied:`
-    line, and the console echoes `confirmed: every copied row was verified by <method> (…)`.
-    Under `none`, and for purge, there must be no `verified` line.
+  - **Verification** reads the job's closing `Run completed` log entry.
+    For `count` or `sha256`, `verification` must name the declared method.
+    The `verified` and `copied` maps must have identical tables and row counts.
+    For `none` and for purge, the `verified` field must be absent.
   - **The post-condition must hold**, per command. Rows are counted on **both** source
     and destination, before and after:
 
@@ -1030,21 +1050,24 @@ Each Sakila test prints a header and a verdict; per-test logs are written to
     echoes `pacing OK (21.7s >= 20.0s floor)`. See
     [the pacing floor](#the-pacing-floor--the-one-timing-number-that-is-not-machine-dependent)
     for how the floor is derived and why a slow machine cannot fail it.
-- **Demo test** → `validate` fails; the runner prints
-  `EXPECTED FAILURE matched` and `Result: PASS` when the category matches, or
-  `Result: FAIL (wrong error category)` otherwise.
+  - **Tracking-table settlement** requires exactly the expected number of roots at
+    `completed` and none at `copied` or `deleting`.
+- **Demo test** → when the expected failure matches, the console prints
+  `EXPECTED FAILURE matched` and the test log records `Result: PASS`.
 
-A summary (`SAKILA INTEGRATION TEST SUMMARY`) is generated at the end with a
-`Passed: N / Failed: N` line.
+`tests/results/test_summary.txt` points to the logs. The console prints `Passed: N`
+and `Failed: N` on separate lines.
 
 ## Querying the test databases
 
 ```bash
-tests/scripts/mysql-query.sh <port> "<sql>"      # 3305 source · 3307 archive · 3308 replica
+set -a; source tests/.env; set +a
+# Plain estate ports are 3305 (source), 3307 (archive) and 3308 (replica).
+tests/scripts/mysql-query.sh 3305 "SELECT COUNT(*) FROM sakila.payment;"
 ```
 
 Results on stdout, diagnostics on stderr. Exit 0 = ran, 1 = query failed, 2 = environment
-not loaded. So an empty stdout always means genuinely zero rows:
+not loaded. Check the exit status before treating empty output as zero rows.
 
 ```bash
 rows=$(tests/scripts/mysql-query.sh 3307 "SELECT job_name FROM sakila_archive.archiver_job;") || exit 1
@@ -1152,11 +1175,10 @@ column is each package's helper, which every group-only test of that package cal
 The same stage with `TOPOLOGY=group` (`tests/scripts/run-tests.sh --integration-only`, one package at a time),
 against gr1 as the source, gr-dest as the destination and gr-replica as the replica
 ([The group estate](#the-group-estate)); *Gate verify*'s `integration-group` job runs it on one image per
-series. **None of the group-only tests above skips here**: every one of them runs. What prints is the plain
-estate's SKIP lines less those group-only tests: the four of *make check on a Mac* and the ten skips below, fourteen in all
-(measured before PAD-1's two row witnesses, MXE-1's and L2's 32 KiB control at the C10 tip on 8.4.13: `PASS=2685 FAIL=0 SKIP=10`;
-the first pass of M11 printed the same ten on 8.0.46, 8.4.13 and 9.7.4). Each of the ten needs a server setting no estate has, and
-runs on its row of the environment matrix, or, for the 32 KiB control, in its own named run.
+series. All the group-only tests above run here. On a Mac with `socat`, expect the four skips
+from *make check on a Mac* and the ten below. See [Measured baselines](AGENTS.md#measured-baselines)
+for results by platform. Each test below needs an environment matrix row or, for the 32 KiB control,
+its own server.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
@@ -1224,20 +1246,21 @@ installs it. Read from the workflows as written:
 
 ### GitHub matrix rows
 
-A row job runs the integration inventory on a throwaway pair, on an Ubuntu runner with `CI=true` that
-`matrix-verify.yml` gives no `socat`. It skips what *GitHub Linux* lists for the *Check* job, **the
-row tests of** *Integration on the local estate* **on every row but their own**, and the group-only
-tests of the same section on every row but a `group` row, which runs only the unfinished-work guard tests. These skip on a row
-instead:
+Each row uses a throwaway pair on an Ubuntu runner with `CI=true` and no `socat`.
+The `group` row selects [unfinished-work guard and lock tests](envmatrix/group/README.md).
+The other rows run the integration inventory. They skip what *GitHub Linux* lists for
+the *Check* job, the group-only tests and the row tests from *Integration on the local
+estate* outside their own rows. The following tests skip on a specific row.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
 | `TestCheckRangeWarningDetectsFullScanFallback`, `TestCheckRangeWarningFailsClosedWithoutRetainedWarnings` (`internal/key`), `TestMySQLRangeWarning` (`internal/tracking`) | row `max_allowed_packet_64k`: they send their statements straight to MySQL, past preflight, and no statement fits a 64 KiB packet | every other row, and the estate |
 | `TestMySQLSourceDeletePermission` | row `partial_revokes_on`: it needs `partial_revokes` OFF; `TestMySQLPartialRevokes` is that row's | every other row, and the estate |
 
-Not skips, so not rows here: `-skip` leaves out `TestMySQLLiveReplicationGate`, `TestMySQLStopDuringHold`
-and `TestMySQLStopNeverCutsAPass` (they drive db3, the estate's replica) from every row, and on GitHub
-`tests/envmatrix/gh-skip.txt`'s tests; a `group` row runs only the unfinished-work guard tests.
+The runner excludes `TestMySQLLiveReplicationGate`, `TestMySQLStopDuringHold` and
+`TestMySQLStopNeverCutsAPass` from every row with `-skip` because they drive db3, the estate's
+replica. On GitHub it also excludes the tests in `tests/envmatrix/gh-skip.txt`.
+Excluded tests and tests outside the group row's `-run` selection produce no SKIP line.
 
 ### No place above
 
@@ -1253,11 +1276,14 @@ skip.
 | `TestMySQLMixedCaseNames` | `lower_case_table_names` is 2, which only a macOS server has: only 0 and 1 run on Linux servers | the estate (0) and row `lower_case_table_names_1` |
 | `TestCheckIntervalDuration`, `TestCheckIntervalBound`, `TestWholeNumberGettersRoundTrip`, `TestSettersRefuseWhatTheFileRefuses`, `TestToleranceStepDoesNotOverflow`, `TestGroupBoundStepDoesNotOverflow` | an `int` narrower than 64 bits has no value of the size they need: a 32-bit build | every 64-bit build |
 | `TestIdentityDoesNotFollowALink`, `TestJudgeSocket`, `TestJudgeDirKind` | a symbolic link cannot be made: a Windows account without the privilege (GitHub's runner has it, and runs them) | every place above |
-| `TestStartControlRefusals` (`cmd/goarchive/cmd`), `TestDeviceNameLoadsWhereNotReserved` (`internal/jobspec`) | Windows, where no job runs them: the Windows job runs the control packages and `TestControl` only | Linux and macOS |
+| `TestStartControlRefusals` (`cmd/goarchive/cmd`), `TestDeviceNameLoadsWhereNotReserved` (`internal/jobspec`) | Windows. The `TestControl` and `TestCredentials` filters select neither test | Linux and macOS |
 | `TestCredentialsPasswordFileOpenFailures/a_file_its_owner_may_not_read` | uid 0 can read a file of mode `0000`. No suite above runs `internal/jobspec` as root | Linux and macOS as a non-root user |
 | `TestImageRunTestIgnoresDockerWarnings` (`tests/harness`) | no `bash` on the `PATH` | every host with `bash` |
 
 ## Environment Variables
+
+Before using `make test-integration` on the seeded plain estate, run
+`set -a; source tests/.env; set +a` in the same shell.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -1274,6 +1300,8 @@ skip.
 | `TEST_DEST_DB` | sakila_archive | Destination database name |
 | `TEST_REPLICA_HOST` | 127.0.0.1 | Replica MySQL host (replication-lag tests) |
 | `TEST_REPLICA_PORT` | 3308 | Replica MySQL port |
+| `TEST_REPLICA_USER` | root | Replica MySQL user |
+| `TEST_REPLICA_PASSWORD` | (from .env) | Replica MySQL password |
 | `TEST_PACKET_32K` | (unset) | `1` runs `TestMySQLArchiveTwoRowLongDataControl` against `TEST_DEST_*`, a throwaway server at `max_allowed_packet` 32768 ([Environment matrix](#environment-matrix)); unset, it skips |
 | `TEST_MATRIX_ROW` | (unset) | The environment-matrix row the suites run under; `run-matrix.sh` sets it for each row. A test tied to one row reads it, so on that row it fails instead of skipping when the row's setup did not apply |
 | `REPL_USER` | repl | Replication account created on db1 and used by db3 |
@@ -1284,7 +1312,7 @@ skip.
 | `GOARCHIVE_BIN` | `bin/goarchive` | Binary the Sakila E2E suite runs. Set it to test a **different build** — an older release, say — against the same suite. |
 
 **`GOARCHIVE_BIN` behaves differently depending on whether you set it.** Left unset, the
-runner rebuilds `bin/goarchive` once at the start of each invocation, even if the file
+E2E runner builds `bin/goarchive` once per suite invocation, even if the file
 already exists. Later calls in that invocation reuse the successful build. Set explicitly, a missing binary
 is an **error** naming the path — the runner will not build the current tree in its place,
 because that would silently test a build you did not ask for and pass. It is resolved once,
@@ -1292,30 +1320,26 @@ up front, and the suite prints `Binary under test: <path>` before the first test
 
 ## Troubleshooting
 
-**"connection refused"** — databases aren't up:
+**Connection refused.** Start the plain estate and check connectivity.
+
 ```bash
-cd tests && ./scripts/check-servers.sh && docker compose up -d
+make test-up
+bash tests/scripts/check-servers.sh
 ```
 
-**"table doesn't exist"** — Sakila not loaded; run `./scripts/run-tests.sh --setup`.
+**Missing Sakila tables, duplicate rows or an old tracking-schema label.**
+Reset only the dedicated test estate. This deletes its data volumes, seeds Sakila,
+loads the destination schema and attaches the replica.
 
-**`Duplicate entry` on an E2E copy** — leftover state, not a regression. Reseed:
-`make e2e`, or `./scripts/run-tests.sh --setup`.
-
-**`tracking tables in schema "sakila_archive" … this GoArchive requires tracking-schema label
-"3.1"`** — the destination holds tracking tables from another release. `make test-reset`
-rebuilds the estate (it drops `sakila_archive`).
-
-**Clean slate:**
 ```bash
-cd tests
-docker compose down -v      # the -v is what removes the data volumes
-./scripts/run-tests.sh --setup
+bash tests/scripts/run-tests.sh --setup
 ```
 
-**Permission denied on scripts:** `chmod +x scripts/*.sh`.
+To reset and run the working suite in one step, use `make e2e`.
 
 ## File Structure
+
+Paths in this table are relative to `tests/`.
 
 | File/Directory | Description |
 |----------------|-------------|
@@ -1331,7 +1355,7 @@ docker compose down -v      # the -v is what removes the data volumes
 | `scripts/create_archive.js` | MySQL Shell script for loading schema |
 | `scripts/reset_source.js` | MySQL Shell script for resetting source |
 | `configs/*.yaml.template` | Tracked test configs (local `*.yaml` rendered from these) |
-| `results/` | Per-test logs (`test_<n>.log`, plus `test_<n>.run2.log` for a resume test) and summary |
+| `results/` | Per-test logs (`test_<n>.log`, `test_<n>.run2.log` for resume, `test_<n>.final.log` for control) and summary |
 | `sakila-db/` | Sakila database files (downloaded) |
 | `docker_files/my.cnf.d/` | Per-server MySQL config, bind-mounted read-only |
 | `compose.yml` | Docker Compose configuration (datadirs are named volumes) |
@@ -1354,7 +1378,8 @@ The short version:
 3. Add `NN` to the matching `run_e2e_suite` list in `scripts/run-tests.sh` → `main`: the
    working suite's or the validation demos'.
 4. Update the catalogue in this file and the category's `README.md`.
-5. Verify: `./scripts/run-tests.sh --sakila -t NN`.
+5. Replace `NN` with the test number. Run `bash tests/scripts/run-tests.sh --setup --sakila -t NN`
+   for a working test or `bash tests/scripts/run-tests.sh --setup --sakila-examples -t NN` for a demo.
 
 Measure every row count from a real run rather than computing it — Sakila's PK
 columns are not contiguous, which is why `payment_id <= 2000` yields 1999 and

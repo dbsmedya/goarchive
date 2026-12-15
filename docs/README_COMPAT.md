@@ -207,8 +207,9 @@ from the source's `JSON_TYPE`, keeps types and avoids the 8.x parser. It is not 
 ## A transaction's write set is also bounded by `group_replication_transaction_size_limit`
 
 **Affects:** archive, purge and copy-only jobs whose source or destination is a Group Replication member. Every
-transaction of a batch is involved: a delete chunk, the copy transaction and its log insert, and a purge's log
-write before its deletes and the log write after them.
+transaction of a batch is involved: a delete chunk, the copy transaction and its log insert, a purge's log
+write before its deletes, and the log write that completes a batch after its deletes, an archive's and a
+purge's alike.
 
 **What the manual says.** The MySQL 8.4 Reference Manual's entry for
 [`group_replication_transaction_size_limit`](https://dev.mysql.com/doc/refman/8.4/en/group-replication-system-variables.html#sysvar_group_replication_transaction_size_limit)
@@ -241,12 +242,17 @@ limit a DBA lowered to 1 MiB, about 131000.
 
 **What GoArchive does.** When the limit of the side was known at the run's start, a 3100 at a commit and a 3231
 at a statement each end the run with an error that names the limit, the setting to lower and what is not lost
-([A transaction over the size limit](README_GROUP_REPLICATION.md#a-transaction-over-the-size-limit)). The 3100 message
+([A transaction over the size limit](README_GROUP_REPLICATION.md#a-transaction-over-the-size-limit)). One case
+names no setting: a 3100 on a server whose limit was `0`, no limit, when the run started. That message says so
+and points at the error log. The 3100 message
 says that MySQL's error does not name the cause; the 3231 message states it, as MySQL's error does. GoArchive
 never commits a transaction after one of its statements failed, so a 3100 that would follow a 3231 is not seen.
 
 **Still open.** Percona and limits other than 4096 were not run; the 16-byte figure is from 9.7.4 only; whether
-the member's error log has a line for 3231 was not recorded.
+the member's error log has a line for 3231 was not recorded. GoArchive's group suites, whose tests meet errors 3100
+and 3231 on a group, passed once on Percona Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).
+
+---
 
 ## A newly elected primary is read-only until it has applied its backlog
 
@@ -299,4 +305,5 @@ not make: it does not rely on the window to behave as measured, and a server tha
 **Still open.** Percona was not run, and the held write of the row above was measured on one series. The backlog was held by a lock on the applier and not by a slow apply, so
 the plugin's log line is what ties the lift of `super_read_only` to the apply. Nothing documents the window, so
 a later server may behave as the manual says. Eight hours were not waited for, and the investigation into the
-window itself is deferred.
+window itself is deferred. GoArchive's failover tests with a backlog on the new primary passed once on Percona
+Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).

@@ -57,8 +57,10 @@ chmod +x goarchive-<version>-linux-amd64
 ## Run the Published Image
 
 Each release is also published as `ghcr.io/dbsmedya/goarchive:<version>`, tagged with the release
-version without the leading `v`; a stable release is also tagged `<major>.<minor>` and `latest`.
-Branch and `sha-` tags are development builds. Use a version tag:
+version without the leading `v`. Stable releases also get `<major>.<minor>`.
+`latest` points to the last stable 3.x release pushed. Prereleases never update it.
+Branch tags are development builds, and `sha-` tags are commit aliases that can point to either a
+release or a branch build. Use a version tag:
 
 ```bash
 docker run --rm ghcr.io/dbsmedya/goarchive:<version> --version

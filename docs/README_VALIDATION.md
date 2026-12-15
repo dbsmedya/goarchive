@@ -55,8 +55,8 @@ key order (tables: [order_lines(primary_key (id) but the PRIMARY KEY is (order_i
 Preflight's first statements are not checks, apart from two: it reads the
 [Group Replication facts](README_GROUP_REPLICATION.md#what-is-read) of both servers (each side's
 configuration, each side's plugin state and, for a source that is a member, its view of the group)
-before it reads any table. They are read whatever is skipped, and they are what `validate`, `dry-run`
-and a run print as the Group Replication block. The two checks that judge the configurations as they
+before it reads any table. They are read whatever is skipped, and they are what `validate` and
+`dry-run` print as the Group Replication block, and a run logs one line per entry. The two checks that judge the configurations as they
 are read, [`SOURCE_READ_ONLY_CHECK`](#source_read_only_check) and
 [`DEST_READ_ONLY_CHECK`](#dest_read_only_check), come first, and no flag skips either.
 
@@ -607,7 +607,7 @@ Three states fail, and the message names the state:
 | State | Meaning | Fix |
 |---|---|---|
 | absent | no grant exists at any scope | grant the privilege |
-| unconfirmed | a grant may exist but cannot be proven ([why](README_PERMISSIONS.md#the-provable-grant-rule)) | grant it **directly** to the account, at schema or table scope |
+| unconfirmed | a grant may exist but cannot be proven ([why](README_PERMISSIONS.md#the-provable-grant-rule)) | grant it **directly** to the account, at schema or table scope (schema scope only for `JOB_SCHEMA_PERMISSION_CHECK`) |
 | unknown | the privilege fact was not populated | report it: an inspection problem, not a configuration one |
 
 Table-scoped checks name `TABLE(state)`, e.g. `orders(unconfirmed)`;
@@ -707,7 +707,7 @@ member needs no new grant. It runs for every job type, after the group facts and
 |---|---|
 | `ON` | passes: single-primary |
 | `OFF` | refused: multi-primary |
-| no value returned although the plugin is active | refused, as "the group's mode could not be read" |
+| no value returned although the plugin is active | refused, as `"the <side>'s group mode could not be read"` |
 | any other text | refused the same way, naming the text as the server spelled it |
 
 The value is the one the server is configured with. On a source that is a running member (its own row in the
@@ -862,6 +862,10 @@ Logged, never fatal:
   a charset difference under sha256 verification, column names that differ only in ASCII
   letter case, and a column order that differs from the source's
   ([Schema compatibility rules](#schema-compatibility-rules)).
+- **A copy-only run on a read-only Group Replication `PRIMARY`**, under
+  `--skip-dangerously-validate-preflight-allow-experimental` too: one `WARNING:` noting that a
+  newly elected primary holds reads until it has applied its backlog and how to stop a held run
+  ([`SOURCE_READ_ONLY_CHECK`](#source_read_only_check)). It prints on stderr like a run banner.
 - **A Group Replication source that no group server watches**, for archive and purge jobs with
   `replication.enabled: true`, under `--skip-dangerously-validate-preflight-allow-experimental` too: one
   `WARNING: replication: the source is a Group Replication member and no server of type group is monitored: the
@@ -886,8 +890,9 @@ Logged, never fatal:
   ```
 
 Preflight logs them at warning level, under every command, so `logging.level: error` hides them. The
-JSON warning and the two replication warnings (the unmonitored group and an unreadable group server) are the
-exception: like a run banner, they print on stderr whatever the log level.
+JSON warning, the copy-only read-only-primary warning, the `--allow-multi-primary` banner, and the
+two replication warnings (the unmonitored group and an unreadable group server) are the exception:
+like a run banner, they print on stderr whatever the log level.
 
 ---
 
@@ -1036,7 +1041,8 @@ mode those reads return; `--allow-multi-primary` is its only bypass),
 `COLUMN_CHARSET_CHECK`, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check), the statement caps (computed from the source keys
 and, for archive and copy-only, the destination keys, which must be readable), the job's
 [startup checks](README_JOBS_SCHEMA.md#startup-checks), and the run-time guards above. The JSON
-warning is still printed. Every other check in
+warning, the copy-only read-only-primary warning and the unmonitored-group warning are still
+printed (as is the `--allow-multi-primary` banner when that flag accepts a group). Every other check in
 [the table](#which-checks-run-for-which-command) is skipped, `TABLE_EXISTENCE_CHECK`,
 `PK_COLUMN_CHECK`, the rest of `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
 warning, but it never reads the tracking tables, so it does not test the job's registration or

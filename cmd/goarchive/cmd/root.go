@@ -12,7 +12,7 @@ import (
 
 // Version information (set via ldflags at build time)
 var (
-	Version = "3.1.0-beta.2"
+	Version = "3.1.0-RC.1"
 	Commit  = "unknown"
 )
 
@@ -41,7 +41,9 @@ Features:
     destination transaction; deletes in chunks committed only on an exact
     row count
   - Crash recovery by replaying the job's log
-  - Replication lag gate before every delete
+  - Replication gate before every delete
+  - Group Replication as source or destination, with gate checks on members
+  - Runtime control via a local socket to inspect, pause, stop or tune a job
   - Verification by SHA256 (default), count, or none
 
 Exit codes: 0 done, 1 failed, 2 usage or configuration error, 3 stopped

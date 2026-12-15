@@ -30,9 +30,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # run-matrix.sh waits for each server through tests/scripts/mysql-query.sh, which uses MySQL
-  # Shell; the same package as gate-verify.yml's.
-  MYSQLSH_DEB: mysql-shell_9.7.1-1ubuntu24.04_amd64.deb
+  # run-matrix.sh waits for each server through tests/scripts/mysql-query.sh.
+  # Since 26.7, Oracle publishes one current MySQL Shell for supported server releases.
+  # Each calendar release supersedes the last. Pin it for reproducibility and advance
+  # the verification workflows together when adopting the next Shell release.
+  MYSQLSH_DEB: mysql-shell_26.10.0-1ubuntu24.04_amd64.deb
 
 jobs:
   target:

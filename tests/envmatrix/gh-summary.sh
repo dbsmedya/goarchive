@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The summary of a Matrix verify or Gate verify run (beta.1 PR 4; split in beta.2, RVG-1a+b):
+# The summary of a Matrix verify, Gate verify or Percona verify run:
 # one Markdown table of every gate and matrix verdict from the run's downloaded artifacts, and of
 # the jobs it depends on. Exit 1 unless every job succeeded, every gate is certified for the
 # target SHA, every row is OK, and the run holds exactly the rows and gates it wants; exit 2 on
@@ -8,6 +8,7 @@
 #   tests/envmatrix/gh-summary.sh <artifacts-dir> <sha> <rows-wanted> <gates-wanted> [<group-gates-wanted>] [<job>=<result> ...]
 #
 # Matrix verify wants every rows.tsv row and 0 gates; Gate verify wants 0 rows, 6 gates and 3 group gates.
+# Percona verify wants only the three group gates (0 0 3).
 # The group gates (GRG-1) are the gate on the group estate, one image per series: the same two parts,
 # uploaded as gate-group-integration-<n> and gate-group-e2e-<n>, certified on the same evidence and counted
 # apart, from <group-gates-wanted> (a bare number after the gate count; absent means none are wanted, and
@@ -24,14 +25,21 @@ set -uo pipefail
 
 usage="usage: gh-summary.sh <artifacts-dir> <sha> <rows-wanted> <gates-wanted> [<group-gates-wanted>] [<job>=<result> ...]"
 [[ $# -ge 4 && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
-(( 10#$3 + 10#$4 > 0 )) || { echo "gh-summary.sh: a summary that wants no rows and no gates verifies nothing" >&2; exit 2; }
 
 dir=$1 sha=$2 want_rows=$((10#$3)) want_gates=$((10#$4)) bad=0
 shift 4
 want_group=0
 if [[ ${1:-} =~ ^[0-9]+$ ]]; then want_group=$((10#$1)); shift; fi
-title="Matrix verify"
-if [[ $want_gates -gt 0 ]]; then title="Gate verify"; fi
+if (( want_gates > 0 )); then
+    title="Gate verify"
+elif (( want_rows > 0 )); then
+    title="Matrix verify"
+elif (( want_group > 0 )); then
+    title="Percona verify"
+else
+    echo "gh-summary.sh: a summary that wants no rows and no gates verifies nothing" >&2
+    exit 2
+fi
 echo "## $title: \`${sha:0:12}\`"
 echo
 echo "| Job | Verdict | Counts | Server |"

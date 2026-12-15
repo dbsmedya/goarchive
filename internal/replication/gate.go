@@ -253,10 +253,12 @@ const holdRepeat = time.Minute
 // stop is the run's stop channel; nil never closes. A stop ends a hold, never a
 // pass: the first probe of a call runs on ctx alone, so a stop before its
 // result still lets a healthy fleet pass. Once a probe has reported a server
-// unhealthy, a stop ends the call at once with ErrStopped: during the sleep, or
-// during a later probe, which runs on a context the stop cancels, since a probe
-// of a replica whose host is down blocks for the connect timeout, and whatever
-// that probe returns. A cancelled ctx outranks a stop that came with it.
+// unhealthy, a stop ends the call with ErrStopped during the sleep or a later
+// probe, whatever that probe returns. The stop cancels the probe's context so
+// a down host cannot delay shutdown until the connect timeout. The call still
+// holds while writing the recovery lines and the resumption line. It checks for
+// a stop after the recoveries and again at the final decision under the mutex.
+// A cancelled ctx outranks a stop that came with it.
 //
 // Runtime settings (TEL-1, spec §4.6). Each round loads one snapshot of the
 // store and judges every server of the round by its tolerance; its revision is
@@ -269,15 +271,16 @@ const holdRepeat = time.Minute
 // state, when it began to hold, is kept through any discard, so the stop rules above
 // are unchanged by it.
 //
-// The decision to return is the last act of a pass: the revision is read again after
-// the entries that say the servers recovered and the job resumes are written and the
-// gate's mutex is taken; nothing that can wait follows the read. A setting that changes
-// while those entries are written therefore outdates a pass whose entries already stand.
-// They are not retracted: one further line says that the pass does not stand, and the
-// call keeps holding from its own start, but the per-server hold records those entries
-// ended are gone, so a server that still fails starts a new one. After a failing round
-// the wait for the interval ends at once when a gate setting changed (and the log says
-// so), and goes on for the time left when another setting did. Every completed round,
+// The decision to return is the last act of a pass. After the log writes and the
+// mutex wait, a held call checks for cancellation and then a stop. Either ends the
+// call. The revision is read last, with no further wait before a successful return.
+// If a stop, cancellation or settings change invalidates a pass already logged, one
+// more line says the pass does not stand. The call retries only for a settings
+// change. It keeps its original hold time across the retry. Each logged recovery
+// ends that server's hold, so a server that fails again starts a new one.
+//
+// After a failing round a gate setting change ends the wait at once and the log
+// says so. Other changes leave the remaining wait intact. Every completed round,
 // passing or failing, is reported to the store, which is what lets a raise of the
 // tolerance above its configured value take its next step.
 func (g *Gate) WaitForLag(ctx context.Context, stop <-chan struct{}) error {
@@ -420,12 +423,26 @@ func (g *Gate) WaitForLag(ctx context.Context, stop <-chan struct{}) error {
 			}
 			g.flushRecoveries(holds, &pending)
 			if !firstHold.IsZero() {
+				if err := g.stopHold(ctx, stop, firstHold); err != nil {
+					return err
+				}
 				g.logger.Infow(fmt.Sprintf("replication gate passed: all %d servers healthy; job resuming after %s held",
 					len(g.servers), g.now().Sub(firstHold).Round(time.Second)), logger.Live)
 			}
-			// The decision. The entry above can wait on the log, and the mutex on a reader: the
-			// revision is read once more after both, as the last thing before the call returns.
-			if g.finishPass(snap.GateRevision, firstHold) {
+			// The resumption line and the mutex can both wait. Decide after both,
+			// then log any correction outside the mutex.
+			stands, err := g.finishPass(ctx, stop, snap.GateRevision, firstHold)
+			if err != nil {
+				if errors.Is(err, ErrStopped) {
+					g.logger.Infow("replication gate: a stop request arrived while the pass was being written: the pass above does not stand, and the job does not resume", logger.Live)
+
+					return g.endHold(firstHold)
+				}
+				g.logger.Infow("replication gate: the run was cancelled while the pass was being written: the pass above does not stand, and the job does not resume", logger.Live)
+
+				return err
+			}
+			if stands {
 				passed = true
 
 				return nil
@@ -470,24 +487,31 @@ func (g *Gate) cachedPass() bool {
 	return g.store.Load().GateRevision == g.passRev
 }
 
-// finishPass is the decision that lets a call return after a round that passed under gate
-// revision rev: under the mutex, the revision is read once more, and only if it is still rev
-// is the pass cached and the hold record cleared. It is the last thing a passing call does
-// that can wait; it reports whether the pass stands.
-func (g *Gate) finishPass(rev uint64, firstHold time.Time) bool {
+// finishPass decides whether to cache the pass and clear the hold. After the last
+// wait, cancellation and stop take precedence over a revision change for a call
+// that held. Only a stale revision returns (false, nil) for a retry.
+func (g *Gate) finishPass(ctx context.Context, stop <-chan struct{}, rev uint64, firstHold time.Time) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
 	at := g.now()
+	if !firstHold.IsZero() {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if stopped(stop) {
+			return false, ErrStopped
+		}
+	}
 	if g.store.Load().GateRevision != rev {
-		return false
+		return false, nil
 	}
 	g.lastPass, g.passRev = at, rev
 	if !firstHold.IsZero() && g.holdSince.Equal(firstHold) {
 		g.holdSince = time.Time{}
 	}
 
-	return true
+	return true, nil
 }
 
 // wait holds for the check interval after a failing round judged under snap. A change

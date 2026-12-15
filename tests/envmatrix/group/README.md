@@ -5,8 +5,15 @@
 three-member single-primary InnoDB Cluster (gr1 the primary) and three standalone servers.
 Copy them again, unchanged, when the dbsgomysql pin moves and the library's files change.
 
-`run-matrix.sh` uses them for rows of kind `group` (`rows.tsv`): it starts only `gr1`, `gr2`,
-`gr3` and `gr-bootstrap` (with `gr-ext`, the bootstrap's dependency), gr1 is the source, a plain
-server of the same image is the destination, and only the unfinished-work guard tests run,
-because Group Replication refuses tables without a primary key, which other suites create on
-purpose. The cluster's root password is `root`.
+For the `group_replication_source` row in [rows.tsv](../rows.tsv),
+[run-matrix.sh](../run-matrix.sh) starts `gr1`, `gr2`, `gr3` and `gr-bootstrap`
+with its dependency `gr-ext`. The source is `gr1`. The destination is a plain
+server running the same image. The cluster's root password is `root`.
+
+This row runs a subset of tests for the unfinished-work guard and locks.
+The runner selects `TestMySQLGuard`, `TestMySQLBlockers` and `TestMySQLConcurrency`
+by name. The first pattern also matches `TestMySQLGuardedCommit`.
+
+[The group estate](../../README.md#the-group-estate) runs the full integration
+and E2E suites. As documented there, a group member allows creation of a table
+without a primary key but rejects writes to it with `ERROR 3098`.

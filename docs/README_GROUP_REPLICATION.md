@@ -7,8 +7,9 @@
 ---
 
 Every preflight, `validate` and `dry-run` included, starts by reading the Group Replication facts of
-both servers. This document says what is read, in which order, what `validate`, `dry-run` and a run
-print from it, which groups are supported, and the one grant it asks for. A pair of servers without Group
+both servers. This document says which groups are supported, what is read and in which order, what
+`validate`, `dry-run` and a run print from it, how the replication gate judges a member, what a failover
+and the transaction size limit do to a job, and the grants. A pair of servers without Group
 Replication reads the same facts, finds no group and prints nothing.
 
 ## What is supported
@@ -34,6 +35,9 @@ Replication reads the same facts, finds no group and prints nothing.
 - **Named messages.** [A failover's backlog](#a-failovers-backlog) and
   [a transaction over the size limit](#a-transaction-over-the-size-limit) each have their own named messages.
 - **The grant.** The group reads need one grant on the source, described in [Grants](#grants).
+- **Tested servers.** Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7. On Percona Server it is
+  not gated: GoArchive's group suites passed once on 8.0.46, 8.4.11 and 9.7.1, outside the gate
+  ([Supported versions](README_OPERATIONS.md#supported-versions)).
 
 ### Single-primary groups are supported
 3.1 supports Group Replication groups in single-primary mode, as the source or as the destination. A group in
@@ -58,11 +62,11 @@ Both examples below connect GoArchive to the group's members directly, and the p
 - **A `type: group` server is the member itself.** The gate reads that server's own view and counters, and listing
   a member adds that member's own row. Through a proxy, the two reads of a probe may be answered by any member, and
   by two different ones.
-- **The source and the destination are the server itself** in both examples: the group's primary. goarchive was
+- **The source and the destination are the server itself** in both examples: the group's primary. GoArchive was
   not tested through ProxySQL or MySQL Router. It relies on state that belongs to one server connection: the
   advisory locks of its lock session ([Concurrency and locking](README_OPERATIONS.md#concurrency-and-locking)) and
   the [session settings](README_CONFIGURATION.md#session-settings) it pins on every connection. Whether a proxy that
-  shares server connections between client sessions keeps that state for every statement goarchive sends was not
+  shares server connections between client sessions keeps that state for every statement GoArchive sends was not
   measured, so this document does not offer that path.
 
 ## Configuring a job for a group
@@ -72,6 +76,9 @@ Both examples below connect GoArchive to the group's members directly, and the p
 - **The members in the gate.** Each member is listed with `type: group`, and the two bounds are set in the
   [`replication` block](README_CONFIGURATION.md#replication) and its [`servers[]` table](README_CONFIGURATION.md#servers).
   Each key's rule, default and load-time checks are in its row of those tables.
+- **The monitoring account.** Both examples below name it with `login_path`, so the job file holds no password.
+  The other ways are `password_file`, and `user` with `password`
+  ([Where the user and password come from](README_CONFIGURATION.md#where-the-user-and-password-come-from)).
 
 ### Choosing each value
 
@@ -116,12 +123,16 @@ In this order, before preflight reads any table or catalog, and whatever is skip
    either, and neither waits for the reads that follow.
 2. **Each side's plugin state:** whether the Group Replication plugin is `ACTIVE`, the group name it
    is configured with, its `group_replication_transaction_size_limit` and its
-   `group_replication_single_primary_mode`. The mode is judged right away by
-   [`GROUP_MULTI_PRIMARY_CHECK`](README_VALIDATION.md#group_multi_primary_check), on every server whose plugin is
-   `ACTIVE` with a group name (see [Single-primary groups](#single-primary-groups-are-supported)).
+   `group_replication_single_primary_mode`.
 3. **The source's view of its group**, only when its plugin is `ACTIVE` and a group name is set:
    each member with its state and role, and which row is the source's own. A server that is not
    configured for a group is never asked for it.
+
+The mode read in step 2 is judged after step 3, by
+[`GROUP_MULTI_PRIMARY_CHECK`](README_VALIDATION.md#group_multi_primary_check), on every server whose plugin is
+`ACTIVE` with a group name (see [Single-primary groups](#single-primary-groups-are-supported)). Its refusal
+says whether the source is a running member, which the view tells. So a source whose account cannot read
+the view is refused for the grant first, whatever its group's mode.
 
 Before these, on each new connection, the connector reads the plugin's state and the session's own
 `group_replication_consistency` and makes the session a fenced one where the plugin is `ACTIVE`
@@ -229,8 +240,8 @@ Where a proxy's threshold changes while a job runs, the bound is changed with it
 `group_certifier_queue_within` are settings of a run that uses the replication gate and lists a `type: group` server;
 anywhere else the request is refused as `inapplicable`, with the reason in its message.
 
-- **The order.** To loosen, raise the proxy's value first, then goarchive's bound. To tighten, lower goarchive's bound
-  first, then the proxy's. So goarchive's bound is not above the proxy's value in between. It keeps the two numbers in
+- **The order.** To loosen, raise the proxy's value first, then GoArchive's bound. To tighten, lower GoArchive's bound
+  first, then the proxy's. So GoArchive's bound is not above the proxy's value in between. It keeps the two numbers in
   that relation and says nothing about which of the two reacts first: the gate reads when the run asks it, as
   [the ProxySQL example](#example-a-group-behind-proxysql) says.
 - **The steps.** A lowering is one command, to any value down to `0`, which tolerates no queue, and so is a raise back
@@ -263,7 +274,7 @@ anywhere else the request is refused as `inapplicable`, with the reason in its m
 
 This example is written for ProxySQL 3.0.2 or later, where ProxySQL reads each backend's own counter on every server
 version GoArchive supports. The source read covered ProxySQL 3.0.2 to 3.0.12 at each tag, and the tags 3.1.6, 3.1.12,
-4.0.6 and 4.0.12. goarchive's tests run no ProxySQL. The numbers are illustrations.
+4.0.6 and 4.0.12. GoArchive's tests run no ProxySQL. The numbers are illustrations.
 
 For ProxySQL versions before 3.0.2, which backend reading applies depends on ProxySQL's version test on the
 backend's server version:
@@ -288,9 +299,9 @@ replication:
   check_interval: 5
   cache_ttl: 5                     # a passing verdict is reused for at most 5 seconds
   servers:                         # every member ProxySQL routes to
-    - {host: gr1.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
-    - {host: gr2.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
-    - {host: gr3.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
+    - {host: gr1.internal, port: 3306, login_path: monitor, type: group}
+    - {host: gr2.internal, port: 3306, login_path: monitor, type: group}
+    - {host: gr3.internal, port: 3306, login_path: monitor, type: group}
 ```
 
 What the text beside it says:
@@ -311,14 +322,14 @@ What the text beside it says:
    above), it compares the view's number, which may differ, and the view has to be installed.
 6. **When ProxySQL's `max_transactions_behind` is changed online, follow it during the run** with
    `goarchive control <socket> -s group_applier_queue_within=<n>`: raise ProxySQL's value first to loosen, lower
-   goarchive's bound first to tighten, and climb above the configured 80 in steps of 80, each one accepted after the
+   GoArchive's bound first to tighten, and climb above the configured 80 in steps of 80, each one accepted after the
    gate's next round. It promises no order of reaction
    ([Following a proxy's threshold during a run](#following-a-proxys-threshold-during-a-run)).
 
 ## Example: a group behind MySQL Router
 
 The reading of MySQL Router is from its source in the `mysql/mysql-server` repository, on the branches 8.0, 8.4, 9.7
-and trunk (26.10.0), and from the Router and MySQL Shell manuals. goarchive's tests run no Router. The numbers are
+and trunk (26.10.0), and from the Router and MySQL Shell manuals. GoArchive's tests run no Router. The numbers are
 illustrations.
 
 ```yaml
@@ -332,17 +343,17 @@ replication:
   check_interval: 5
   cache_ttl: 15                     # no proxy timing to stay below
   servers:                          # every member Router routes to
-    - {host: gr1.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
-    - {host: gr2.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
-    - {host: gr3.internal, port: 3306, user: monitor, password: "${MONITOR_PASSWORD}", type: group}
+    - {host: gr1.internal, port: 3306, login_path: monitor, type: group}
+    - {host: gr2.internal, port: 3306, login_path: monitor, type: group}
+    - {host: gr3.internal, port: 3306, login_path: monitor, type: group}
 ```
 
 What the text beside it says:
 
 1. **Router has no lag threshold.** It routes by a member's state, never by its backlog: an `ONLINE` secondary
    receives reads however long its applier queue is.
-2. **So goarchive's applier bound is the only automatic guard** on how far behind a member that serves reads may fall
-   on this job's account. It guards this job only: it holds goarchive, it takes no member out of Router's rotation,
+2. **So GoArchive's applier bound is the only automatic guard** on how far behind a member that serves reads may fall
+   on this job's account. It guards this job only: it holds GoArchive, it takes no member out of Router's rotation,
    and it does nothing about other writers.
 3. **The bound is chosen from the application**: how many transactions behind a read on a secondary may be. The
    upper reference for both bounds is the flow-control bullet under [Choosing each value](#choosing-each-value).
@@ -350,7 +361,7 @@ What the text beside it says:
    ([Following a proxy's threshold during a run](#following-a-proxys-threshold-during-a-run)) serve the operator's own
    judgement during a run: the same commands and steps, with no proxy value to move first.
 5. **Member state.** Router routes to `ONLINE` members only, and treats `RECOVERING`, `UNREACHABLE`, `OFFLINE` and
-   `ERROR` members as unavailable. goarchive's gate holds while a listed server's view shows a member that is not
+   `ERROR` members as unavailable. GoArchive's gate holds while a listed server's view shows a member that is not
    `ONLINE`, `RECOVERING` included, or while a listed server's own row is not `ONLINE`. The two act on the same
    states, each from its own reading at its own time, and this document does not say which of the two sees a change
    first. The Router manual describes how often Router refreshes its metadata: every `ttl`, 0.5 seconds by default,

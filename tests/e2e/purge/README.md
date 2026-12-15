@@ -13,10 +13,9 @@ deleted.
 
 Two assertions carry this category, and both are about what must *not* happen:
 
-**`verify_method="none"`** asserts the report has **no** verified line. Purge copies
-nothing, so it verifies nothing, and a purge job with `verification` set is refused.
-Asserting absence catches a purge that silently gained a verify stage — and an
-archive misconfigured as a purge.
+**`verify_method="none"`** requires the `verified` field to be absent from the
+job's closing `Run completed` log entry. Even `null` fails this check. Purge
+copies nothing, so it verifies nothing. A purge job with `verification` set is refused.
 
 **`expected_rows` is exact.** Direction alone was measured blind: with
 conservation-only checks, purging the *entire* table passed. The pacing floor

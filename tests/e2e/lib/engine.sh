@@ -10,7 +10,7 @@
 #   test_desc       one line, printed when the test starts
 #   config_file     name of a rendered config in tests/configs/
 #   tables          space-separated tables to count, source order
-#   mode            "working" (runs to completion) or "example" (must fail preflight)
+#   mode            "working" (runs to completion) or "example" (validate must fail)
 #   expected_error  mode=example only: substring required in the failure
 #   source_account  mode=example only: "" (root) | recipe | recipe-trigger -- the demo
 #                   runs as ga3e2e_recipe, created before validate with the documented
@@ -140,7 +140,7 @@ run_e2e_test() {
                                   # space-separated. REQUIRED for any test with
                                   # more than one table; see assert_no_orphans
                                   # for why exact counts do not cover this
-    local replication_hold=""     # empty or stopped-applier; purge-only live hold witness
+    local replication_hold=""     # empty, stopped-applier or stop-signal (purge only)
     local control_socket=""       # empty or driven; archive-only control socket procedure
     local interrupt=""            # "" = single run | graceful | crash. Non-empty
                                   # selects the two-run resume arm; see lib/interrupt.sh
@@ -402,11 +402,9 @@ run_e2e_test() {
             echo "Duration: ${duration}s" >> "$log_file"
             return 1
         fi
-        # assert_log is the log the STEP 3c/3d assertions read. For a single-run
-        # test that is the test log itself. For a resume test it MUST be the second
-        # run's output alone: run 1 already verified its first batch, so grepping the
-        # combined log for a verified line would be satisfied by run 1's report and
-        # pass even if run 2 verified nothing at all.
+        # Steps 3c and 3d read one closing "Run completed" entry from assert_log.
+        # For a single run this is the test log. For a resume test use run 2's
+        # output alone so the verified counts and duration belong to that run.
         local assert_log="$log_file"
 
         if [[ -n "$replication_hold" ]]; then

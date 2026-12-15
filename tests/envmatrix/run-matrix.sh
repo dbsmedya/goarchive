@@ -9,8 +9,9 @@
 # SET GLOBAL statements (to the destination only when the setup starts with "dst:"), runs
 # the suites, restores the snapshot and compares it; a pair whose restore differs is
 # recreated. Init and version rows run on a fresh pair, removed
-# after the row. A group row runs the unfinished-work guard tests with dbsgomysql's Group
-# Replication cluster (group/) as the source and a fresh server as the destination. TestMySQLLiveReplicationGate is skipped: it changes the estate's replica
+# after the row. A group row runs selected unfinished-work guard and lock tests with
+# dbsgomysql's Group Replication cluster as the source and a fresh destination (group/README.md).
+# TestMySQLLiveReplicationGate is skipped: it changes the estate's replica
 # db3, which every pair shares and no row mutates; it runs on the estate only.
 #
 # Environment: MX_IMAGE (percona/percona-server:8.4), MX_PAIRS (3), MX_TIMEOUT (3m, per
