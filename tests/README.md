@@ -867,8 +867,8 @@ pull request trigger. Prereleases and patch releases do not need it.
 
 For a prerelease, use `workflow_dispatch` for the required workflows on `dev/goarchive-3.1` with the
 merge commit's full 40-character SHA as `sha`. For *Percona verify* supply the dev→main PR's
-head SHA. Before *Percona verify* reaches `main`, use its verification branch for
-the first run. Push a verification branch only at the operator's request.
+head SHA. Before *Percona verify* reaches `main`, run it by pushing its verification
+branch. Push a verification branch only at the operator's request.
 
 ```bash
 git push origin <sha>:refs/heads/verify/<sha7>          # Matrix verify
@@ -896,7 +896,7 @@ git push origin --delete verify-percona/<sha7>
     E2E jobs, the target and the summary make **eight jobs**.
 - **Results** appear on the run page under *Matrix verify*, *Gate verify* or *Percona verify*
   and the SHA. `envmatrix/gh-summary.sh` reports every verdict in one table. A failed job,
-  a missing or failed row, an incomplete gate or an unexpected row or gate turns it red.
+  a missing or failed row, a missing or incomplete gate or an unexpected row or gate turns it red.
   Each image needs both parts certified for that SHA, each naming its own part and recording
   a clean tree, `PASS`, both exits 0, `complete` and `summary.txt`. Group gates count separately
   (`gate-group-<part>-<n>`). *Percona verify* requires three group gates, zero plain gates and
@@ -913,7 +913,7 @@ git push origin --delete verify-percona/<sha7>
   |---|---|---|
   | *Matrix verify* and *Gate verify* | A pull request into `main`, the dev→main PR: when it opens, is reopened or is marked ready, and on each new push to it | GitHub |
   | *Matrix verify* and *Gate verify* by `workflow_dispatch` | On the prerelease merge commit when [the change or release stage requires it](#which-checks-a-change-needs) | Release coordinator |
-  | *Percona verify* by hand | The dev→main PR of each major release (x.y.0), on its final head SHA, by `workflow_dispatch` (its first run by the verification branch); tracked with *Gate verify* and *Matrix verify* before the merge | Release coordinator |
+  | *Percona verify* by hand | The dev→main PR of each major release (x.y.0), on its final head SHA, by `workflow_dispatch` (by the verification branch until the workflow is on `main`); tracked with *Gate verify* and *Matrix verify* before the merge | Release coordinator |
   | `verify/<sha7>`, `verify-gate/<sha7>`, `verify-percona/<sha7>` | At the operator's request for the specified SHA | Coordinating agent |
 
   The repository is public: a push publishes its commits, and deleting the branch does not

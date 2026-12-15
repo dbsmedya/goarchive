@@ -1,5 +1,5 @@
 # Run the group gate on Percona for a major release's pull request into main, by hand.
-# See tests/README.md for the SHA and the first run before this reaches main.
+# See tests/README.md for the SHA and running it before this reaches main.
 name: Percona verify
 
 on:
