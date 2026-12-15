@@ -82,7 +82,9 @@ func TestRootHelpDescription(t *testing.T) {
 		"    destination transaction; deletes in chunks committed only on an exact\n" +
 		"    row count\n" +
 		"  - Crash recovery by replaying the job's log\n" +
-		"  - Replication lag gate before every delete\n" +
+		"  - Replication gate before every delete\n" +
+		"  - Group Replication as source or destination, with gate checks on members\n" +
+		"  - Runtime control via a local socket to inspect, pause, stop or tune a job\n" +
 		"  - Verification by SHA256 (default), count, or none\n" +
 		"\n" +
 		"Exit codes: 0 done, 1 failed, 2 usage or configuration error, 3 stopped\n" +
