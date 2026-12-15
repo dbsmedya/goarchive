@@ -187,7 +187,7 @@ consumer-policy: ## Enforce production-query and unit wire-format boundaries
 .PHONY: test-integration
 test-integration:
 	@if [ -z "$$TEST_SOURCE_HOST" ] || [ -z "$$TEST_DEST_HOST" ]; then \
-		echo "test-integration: load the test estate first: set -a; source tests/.env; set +a"; exit 2; \
+		echo "test-integration requires a loaded environment. Run 'set -a; source tests/.env$(if $(filter group,$(TOPOLOGY)),.group); set +a'"; exit 2; \
 	fi
 ifeq ($(TOPOLOGY),group)
 	go test -p 1 -tags=integration ./internal/... ./cmd/... -count=1
@@ -215,8 +215,11 @@ test-up:
 	@echo "Starting test databases with Docker ($(TOPOLOGY) estate)..."
 	@bash tests/scripts/estate.sh up
 	@echo ""
-	@echo "Test databases starting up. Wait a few seconds for them to be ready."
-	@echo "Run 'make test-integration' to run the integration tests."
+	@echo "Wait for the databases to be ready. If the estate is empty, seed Sakila first."
+	@echo "  TOPOLOGY=$(TOPOLOGY) bash tests/scripts/run-tests.sh --setup --skip-docker"
+	@echo "Load the environment in your shell before running integration tests."
+	@echo "  set -a; source tests/.env$(if $(filter group,$(TOPOLOGY)),.group); set +a"
+	@echo "  make test-integration TOPOLOGY=$(TOPOLOGY)"
 
 # Stop test databases (their data volumes are kept)
 .PHONY: test-down
@@ -243,7 +246,8 @@ test-reset:
 	@echo "Destroying test database state ($(TOPOLOGY) estate)..."
 	@bash tests/scripts/estate.sh reset
 	@echo "Containers restarted with empty data directories."
-	@echo "Run 'bash tests/scripts/run-tests.sh --setup' to reload Sakila."
+	@echo "Once the databases are ready, reload Sakila without another reset."
+	@echo "  TOPOLOGY=$(TOPOLOGY) bash tests/scripts/run-tests.sh --setup --skip-docker"
 
 # The whole E2E procedure, in the only order that is correct. Use this one.
 # Slow by design: it destroys the estate, rebuilds it, then runs. On either estate (TOPOLOGY=group
@@ -273,7 +277,7 @@ e2e-setup:
 	@touch tests/.e2e-ready
 
 # Run the validation-demonstration tests (02, 10, 11, 12, 18, 19). These are EXPECTED to
-# fail preflight with documented error categories -- success here means the
+# fail validation with documented error categories -- success here means the
 # failures still match the documented expectations (tests/e2e/validation/README.md).
 .PHONY: e2e-examples
 e2e-examples:
@@ -309,7 +313,7 @@ help:
 	@echo "  make dev                - Quick dev build (no version injection)"
 	@echo "  make test               - Run all tests"
 	@echo "  make test-unit          - Run unit tests only, with race detection"
-	@echo "  make test-integration   - Run integration tests (load tests/.env; needs db1 and db2)"
+	@echo "  make test-integration   - Run integration tests on a seeded estate with its environment loaded"
 	@echo "  make check              - Run what CI runs (fmt-check, vet, lint, consumer-policy, deadcode, test-unit, build)"
 	@echo "  make github-release     - Full CI pipeline + release build"
 	@echo "  make vet                - Run go vet (CI style)"
@@ -328,15 +332,17 @@ help:
 	@echo "  make e2e                - Full E2E: test-reset, e2e-setup, then the tests. USE THIS"
 	@echo "  make e2e-setup          - Step 2 only: bootstrap docker + Sakila and seed the estate"
 	@echo "  make e2e-tests-must-run-after-setup - Step 3 only: the tests (refuses unless seeded)"
-	@echo "  make e2e-examples       - Validation demos 02, 10, 11, 12, 18, 19 (configs that must fail preflight)"
+	@echo "  make e2e-examples       - Validation demos 02, 10, 11, 12, 18, 19 (validate must fail)"
 	@echo "  make gate               - THE FULL VERIFICATION GATE, in the correct order. USE THIS"
 	@echo "  make require-estate     - Fail early if the test databases are unreachable"
 	@echo "  make help               - Show this help"
 	@echo ""
-	@echo "Integration Test Quick Start:"
-	@echo "  1. make test-up             (start Docker databases)"
-	@echo "  2. set -a; source tests/.env; set +a"
-	@echo "  3. make test-integration    (run tests)"
-	@echo "  4. make test-down           (stop databases when done)"
+	@echo "Integration tests on a new plain estate"
+	@echo "  1. test -f tests/.env || cp tests/dot.env tests/.env"
+	@echo "  2. make test-up             # Wait for the databases to be ready."
+	@echo "  3. bash tests/scripts/run-tests.sh --setup --skip-docker"
+	@echo "  4. set -a; source tests/.env; set +a"
+	@echo "  5. make test-integration"
+	@echo "  6. make test-down           # Stop databases when done."
 	@echo ""
 	@echo "Current version: $(VERSION) ($(COMMIT))"
