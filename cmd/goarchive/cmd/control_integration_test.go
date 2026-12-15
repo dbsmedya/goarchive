@@ -46,7 +46,14 @@ func enableControl(t *testing.T, f fixture) string {
 	if err != nil {
 		t.Skipf("no short directory for a socket: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		// Leave a live socket reachable if the run timed out during cleanup.
+		if sockets, err := filepath.Glob(filepath.Join(dir, "*.sock")); err != nil || len(sockets) != 0 {
+			t.Errorf("control socket directory %s still in use: %v (%v)", dir, sockets, err)
+			return
+		}
+		_ = os.RemoveAll(dir)
+	})
 	appendConfig(t, f, "control:\n  enabled: true\n  socket_dir: "+dir+"\n")
 	return dir
 }
@@ -75,14 +82,53 @@ func startLive(t *testing.T, sock string, args ...string) *liveRun {
 	t.Helper()
 	resetFlags(rootCmd)
 	r := &liveRun{t: t, sock: sock, done: make(chan int, 1)}
-	go func() { r.done <- Main(args, &r.out, &r.errb) }()
+	// finish consumes the exit code. Cleanup needs a separate signal that also
+	// works when a fatal assertion skips finish, for example while paused.
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		r.done <- Main(args, &r.out, &r.errb)
+	}()
 	t.Cleanup(func() {
+		// This runs before enableControl removes the directory. Never reset
+		// Cobra while the background command is still using it.
+		if !r.stopAndJoin(joined) {
+			return
+		}
 		resetFlags(rootCmd)
 		rootCmd.SetOut(nil)
 		rootCmd.SetErr(nil)
 		rootCmd.SetArgs(nil)
 	})
 	return r
+}
+
+// stopAndJoin uses the socket directly: running another Main would share Cobra
+// with the first one. A missing socket can mean startup or an exit in progress.
+func (r *liveRun) stopAndJoin(joined <-chan struct{}) bool {
+	r.t.Helper()
+	client := controlClient{limits: clientLimits, euid: os.Geteuid()}
+	timeout := time.After(runEndGrace)
+	for {
+		select {
+		case <-joined:
+			return true
+		default:
+		}
+		_, err := client.ask(r.sock, "stop")
+		var retry <-chan time.Time
+		if exitCode(err) == exitNoSocket {
+			retry = time.After(10 * time.Millisecond)
+		}
+		select {
+		case <-joined:
+			return true
+		case <-retry:
+		case <-timeout:
+			r.t.Errorf("Main did not exit during cleanup of %s (stop error: %v):\n%s", r.sock, err, r.errb.String())
+			return false
+		}
+	}
 }
 
 // runEndGrace is how long a request that found its socket going waits for the run's exit code: the
