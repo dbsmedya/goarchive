@@ -504,8 +504,8 @@ go test -p 1 -tags=integration ./internal/... ./cmd/... -count=1       # the int
   belongs to its series: change the image with `make test-reset TOPOLOGY=group`. The setup loads the
   archive schema with the host's MySQL Shell (`scripts/dump_master.js`), which must support the server:
   a Shell 8.4.10 stops at that step against a 9.7.4 server ("Unsupported MySQL Server 9.7.4 detected,
-  please upgrade the MySQL Shell first"), and `run-tests.sh --setup` exits 1. The gate pins its images
-  for the same reason (*The full matrix runs on GitHub*, below).
+  please upgrade the MySQL Shell first"), and `run-tests.sh --setup` exits 1. For CI's Shell
+  pin see [The full matrix runs on GitHub](#the-full-matrix-runs-on-github).
 - **`tests/.env.group`** is `tests/.env` pointed at the group, plus the two other members
   (`TEST_GROUP_MEMBER{2,3}_{HOST,PORT,USER,PASSWORD}`) for tests that need them, and `REPL_SOURCE_HOST=gr1`,
   the name by which `gr-replica` reaches its source. The compose file takes its ports from the same
@@ -869,10 +869,13 @@ git push origin --delete verify/<sha7>                  # remove each branch aft
 git push origin --delete verify-gate/<sha7>
 ```
 
+- **MySQL Shell** has one current release for supported server versions since 26.7.
+  CI pins Shell 26.10.0 for reproducibility. Advance `MYSQLSH_DEB` in all verification
+  workflows together when adopting the next calendar release. Server pins move independently.
 - **Jobs:** *Matrix verify* runs one job per `rows.tsv` row with one pair (`MX_PAIRS=1`), at most
   14 at once, a target job and a summary: the rows plus two. *Gate verify* runs the gate on an
   estate built from each of `mysql` 8.0.40, 8.4.11 and 9.7.1 and `percona/percona-server`
-  8.0.46-37, 8.4.11-11 and 9.7.1-1, pinned so MySQL Shell supports each (`GA_ESTATE_IMAGE` in
+  8.0.46-37, 8.4.11-11 and 9.7.1-1, pinned for reproducibility (`GA_ESTATE_IMAGE` in
   `compose.yml`), as two jobs per image that start together, its integration part and its e2e
   part (`run-gate.sh --part`, above), and a target and a summary job: 14 jobs. It also runs the gate on the
   group estate (`TOPOLOGY=group`, GRG-1): the same two parts on `mysql` 8.0.40, 8.4.11 and 9.7.1, one image per
