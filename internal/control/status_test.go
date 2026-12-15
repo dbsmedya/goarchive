@@ -48,7 +48,7 @@ func newStatusFixture(t *testing.T, applies tuning.Applicability) *statusFixture
 	})
 	f.view = &view{
 		info: Info{
-			Version: "3.1.0", Job: "archive_old_orders", JobType: "archive",
+			Version: "0.0.0-test", Job: "archive_old_orders", JobType: "archive",
 			ConfigFile: "/etc/goarchive/archiver.yaml", PID: 4242, StartedAt: statusStart,
 			ReplicationEnabled: true, CacheTTL: 15,
 		},
@@ -175,7 +175,7 @@ func TestStatusJSON(t *testing.T) {
 	j := f.json(t)
 
 	for key, want := range map[string]any{
-		"protocol": float64(1), "version": "3.1.0", "job": "archive_old_orders", "job_type": "archive",
+		"protocol": float64(1), "version": "0.0.0-test", "job": "archive_old_orders", "job_type": "archive",
 		"config_file": "/etc/goarchive/archiver.yaml", "pid": float64(4242),
 		"socket":     "/home/archiver/.goarchive/run/archive_old_orders.sock",
 		"started_at": "2026-11-15T12:00:00Z", "now": "2026-11-15T12:06:02Z", "elapsed_seconds": float64(362),
@@ -319,7 +319,7 @@ func TestStatusText(t *testing.T) {
 		"  pause:     none",
 		"  settings:  batch_size 1000   batch_delete_size 100 (configured 500)   sleep_seconds 1   delete_sleep_seconds 0",
 		"             seconds_behind_source_within 10   check_interval 5",
-		"  version:   3.1.0 (protocol 1)",
+		"  version:   0.0.0-test (protocol 1)",
 		"  time:      started 2026-11-15T12:00:00Z, now 2026-11-15T12:06:02Z",
 		"  stop:      not requested",
 		"  replication: enabled, used, cache_ttl 15s, last pass 5m00s ago (2026-11-15T12:01:02Z)",
