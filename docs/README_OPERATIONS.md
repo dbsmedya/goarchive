@@ -35,6 +35,8 @@ other docs link here rather than restating it (README's badges show only the flo
 
 - **MySQL**: Oracle MySQL or Percona Server **8.0.40+**, with **InnoDB** tables. Each release is
   gated on Oracle MySQL 8.0.40, 8.4.11 and 9.7.1, and on Percona Server 8.0.46, 8.4.11 and 9.7.1.
+  Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7, and was not run on Percona
+  Server.
 - **Go**: 1.26 or later to build from source
   ([Installation from Source](../INSTALL.md#installation-from-source)).
 - **dbsgomysql**: the [dbsgomysql](https://github.com/dbsmedya/dbsgomysql) library supplies the
@@ -133,9 +135,10 @@ and no server of `type: group` listed, gets one more, also under the skip flag:
 group's backlog does not hold this job`. It is a banner and not a refusal, because gating only an asynchronous
 replica is a legitimate choice. A job with replication off, or a source that is no member, gets none.
 
-A replication lag tolerance raised above its configured value over the
-[control socket](README_RUNTIME_CONTROL.md#the-tolerances-step-rule-and-the-warning) is reported the same way, each time it is
-raised, while the run is going: one `WARNING:` line on stderr and a log entry, whatever the log level.
+A replication lag tolerance or a group bound (`group_applier_queue_within`,
+`group_certifier_queue_within`) raised above its configured value over the
+[control socket](README_RUNTIME_CONTROL.md#the-tolerances-step-rule-and-the-warning) is reported the
+same way, each time it is raised, while the run is going.
 
 ### Progress display
 
@@ -172,8 +175,9 @@ pushes the rest of its own line. With the log as JSON on the console, each line 
 - While the run is [paused](#pausing-a-run-sentinel_file), `eta=paused` and `[PAUSED: …]` are shown, naming
   what holds it: `control socket`, `sentinel file "…" present`, or both. A change of the reason during a
   pause is logged.
-- `elapsed` counts from the run's start (when the command began the run, before it connected), so the
-  last line agrees with the closing block's duration; the ETA's rate counts from the first batch, so startup and recovery do not slow it.
+- `elapsed` counts from the run's start (when the command began, before it connected), while the
+  closing block's duration counts from after connecting, when the engine starts; the ETA's rate
+  counts from the first batch, so startup and recovery do not slow it.
 - Once the first batch has started, one final line is printed on every exit; a run that ends
   naturally shows `remaining=0`. A run that stops or fails during startup or recovery prints no
   progress line.
@@ -186,7 +190,7 @@ and an error always reaches stderr.
 
 | Stream | Carries |
 |---|---|
-| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (the default). |
+| stdout | The `validate`, `dry-run`, `plan` and `list-jobs` reports, `control`'s `OK` reply body, `version`, `--version`, `completion` and the help. For a run, only with `--progress`: the start line, the progress lines and the closing block. The log, when `logging.output` is `stdout` (the default). |
 | stderr | Every error; the `WARNING:` banners; with `--progress` and a log file, the warnings and errors (as `level` keeps them) and live events. The log, when `logging.output` is `stderr`. |
 | log | Every entry, in its `format`, at its `level`. A log file is the run's record. |
 
@@ -206,14 +210,15 @@ and an error always reaches stderr.
   start line, the progress lines and the closing block go to stdout (a failure before startup
   completes prints its summary there instead of the block), and the log's warnings and errors (as
   `level` keeps them) go to stderr as text lines, with the live events whatever the level: a
-  replication hold, the replica recovering, a stop ending a hold, the gate passing again, a sentinel
-  pause and its end, recovery replaying. `file_only: true` keeps every log entry off the console;
+  replication hold, the replica recovering, a stop ending a hold, the gate passing again or
+  re-judging after a runtime change, a sentinel or control-socket pause and its end, accepted
+  runtime-control changes, and recovery replaying. `file_only: true` keeps every log entry off the console;
   the banners and errors still reach stderr. Whatever the `level`, the first entry a run appends
   to its log file is `Run starting` with the binary's `version`
   ([`logging:`](README_CONFIGURATION.md#logging)).
 - **The log on the console as text** (`output: stdout` or `stderr`, `format: text`): the log
-  stream is plain text, with no colour codes. `--progress` adds its lines and the closing block on
-  stdout.
+  stream is plain text, with no colour codes. `--progress` adds the start line, its progress lines
+  and the closing block on stdout.
 - **The log on the console as JSON** (`output: stdout` or `stderr`, `format: json`), the default
   and the setup for containers: every line of the log stream is one JSON object. `--progress`
   writes `Run starting`, `progress` and the closing entry there, whatever the level, instead of
@@ -270,7 +275,7 @@ cron-style run stays silent.
 | 6 | `control` only. Timeout: the client's own deadline passed. The connection was not made within 5 seconds, or the exchange did not finish within 10 |
 | 7 | `control` only. Malformed reply: the first line is neither `OK` nor `ERR <reason> <message>`, an `ERR` line is followed by more, the reply is empty, does not end with a line feed, or is over 1 MiB. Nothing is printed |
 | 8 | `control` only. Refused endpoint: the client's own check of the socket's directory or of the socket failed ([the client](README_RUNTIME_CONTROL.md#the-client-goarchive-control)); nothing was connected or sent |
-| 9 | `control` only. Transport failure: any other failure to connect or to exchange, for example a permission error on connect, or a connection reset before the reply was complete |
+| 9 | `control` only. Transport or output failure: any other failure to connect or to exchange (for example a permission error on connect, or a connection reset before the reply was complete), or a failed write of a validated `OK` reply to stdout |
 
 ```bash
 goarchive archive -c archiver.yaml -j archive_old_orders
@@ -818,7 +823,7 @@ connection holding it. A schema already labelled takes no lock. Then:
    one server every run that could conflict shares. A run whose tree shares a table with a
    running job is refused before it does anything:
    `the source table <database>.<table> is in use by another GoArchive run (source connection
-   <id>). Jobs whose tables overlap run one at a time; this run did nothing.` This holds for
+   <id>). Jobs whose tables overlap run one at a time; this run did nothing`. This holds for
    every job type and across destinations: the same source tables archived to two
    destinations run one after the other, and so do two copy-only jobs reading the same tables.
 3. **The unfinished-work guard**, while both lock sets are held. A live job is already refused
@@ -835,7 +840,8 @@ connection holding it. A schema already labelled takes no lock. Then:
    - this server's own: its `server_uuid`, or the group name configured on it (a run on an
      `ONLINE` member records the group's name, [the binding](README_JOBS_SCHEMA.md#startup-checks));
    - that of a server whose transactions are in this server's `gtid_executed`: a promoted
-     replica, a clone, a server this source replicates from, and, for a job recorded on a
+     replica, a clone, shards provisioned from one another (which keep each other's uuids in
+     `gtid_executed`), a server this source replicates from, and, for a job recorded on a
      group's name, a server outside the group that replicates from a member (the group's
      transactions carry its name). A server that replicates from this source holds this
      source's data, not the other way round, so a job recorded there is another server's;
@@ -845,9 +851,7 @@ connection holding it. A schema already labelled takes no lock. Then:
        membership (`ONLINE`, `RECOVERING`, `OFFLINE`, or no row of its own): a group logs its
        transactions under its name, not a member's uuid, so another member's uuid need not be in
        any `gtid_executed`;
-     - without `gtid_mode = ON`;
-     - for shards provisioned from one another, which keep each other's uuids in
-       `gtid_executed`.
+     - without `gtid_mode = ON`.
 
    The refusal lists each job with its state and the tables it shares, and the way out: rerun
    that job so its recovery finishes its work. A job marked running with nothing in its log,

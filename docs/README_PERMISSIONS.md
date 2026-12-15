@@ -66,7 +66,7 @@ GRANT CREATE, SELECT, INSERT, UPDATE ON `<job_schema>`.* TO '<user>'@'<host>';
 ### Monitored replicas (optional)
 
 ```sql
--- On EACH server in replication.servers, for that entry's user.
+-- On EACH asynchronous server in replication.servers, for that entry's user.
 GRANT REPLICATION CLIENT ON *.* TO 'monitor'@'%';
 ```
 
@@ -145,10 +145,10 @@ preflight.
   `SET SESSION group_replication_consistency = 'BEFORE_ON_PRIMARY_FAILOVER'`. The `SET` was accepted for the
   documented grants on MySQL 8.0.46, 8.4.13 and 9.7.4; a server or account that refuses it fails the connection with
   [`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check), which names the two ways out.
-- **The source facts need no privilege, but one.** The unfinished-work guard reads the source's
-  `gtid_mode` and `gtid_executed` through dbsgomysql, and preflight
-  reads the source's `read_only` settings and each side's plugin state, group name and transaction size limit;
-  none of these needs a grant beyond connecting
+- **The server facts need no privilege, but one.** The unfinished-work guard reads the source's
+  `gtid_mode` and `gtid_executed` through dbsgomysql, and preflight reads each side's `read_only`
+  and `super_read_only` settings, plugin state, group name, transaction size limit and
+  single-primary mode; none of these needs a grant beyond connecting
   ([Concurrency and locking](README_OPERATIONS.md#concurrency-and-locking)). The one that does is
   the source's view of its group, `performance_schema.replication_group_members`, read only from
   a server whose plugin is `ACTIVE` with a group name
@@ -170,8 +170,9 @@ A permission check passes only when the privilege is **established for the speci
 A privilege held only through a role, or a global grant while `@@global.partial_revokes` is
 enabled, cannot be proven — MySQL does not show the account a role's grant rows — and fails
 closed as `unconfirmed`. So does a privilege granted nowhere, to an account that cannot read the
-`mysql` schema: only such a read can tell `absent` from `unconfirmed`. Grant `SELECT`, `DELETE`, `INSERT`, `TRIGGER` and the tracking-schema privileges
-**directly** to the account GoArchive connects as, at schema or table scope. How each check
+`mysql` schema: only such a read can tell `absent` from `unconfirmed`. Grant `SELECT`, `DELETE`, `INSERT` and `TRIGGER`
+**directly** to the account GoArchive connects as, at schema or table scope, and the tracking-schema privileges
+directly at **schema** scope. How each check
 reports what it saw: [Permission checks](README_VALIDATION.md#permission-checks).
 
 **`PROCESS` is the exception: a role-held `PROCESS` is accepted.** The visibility proof is a
@@ -195,7 +196,8 @@ check proves that discovery was complete, whatever the schema holds
 **Least-privilege deployments.** Running `validate` or `dry-run` from a more privileged account is
 diagnostic only: `archive`, `purge` and `copy-only` run preflight again with their own accounts,
 which must hold every privilege their job type needs.
-`--skip-dangerously-validate-preflight-allow-experimental` skips the permission checks, not the
+`--skip-dangerously-validate-preflight-allow-experimental` skips the policy permission checks (not
+`SOURCE_GROUP_VIEW_PERMISSION_CHECK` on a Group Replication source), not the
 privileges: a missing `SELECT`, `DELETE` or `INSERT` then fails mid-run, while a missing `TRIGGER`
 fails nothing and the run proceeds with triggers it cannot see
 ([Bypassing preflight](README_VALIDATION.md#bypassing-preflight)).
