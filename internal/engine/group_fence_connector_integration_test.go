@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strconv"
@@ -151,15 +152,16 @@ func TestMySQLAReplacementConnectionIsFencedBeforeItsFirstRead(t *testing.T) {
 		t.Fatalf("kill the pooled session: %v", err)
 	}
 	// The pool can hand out the killed session once more before the server closes it.
-	// If the read fails, the driver closes the connection and the pool discards it on
-	// release. The next db.Conn opens a replacement, fenced before its first read.
+	// If its read fails (invalid connection), or its write fails before a byte is sent
+	// (driver.ErrBadConn), the driver closes it and the pool discards it. The next
+	// db.Conn opens a replacement, fenced before its first read.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	sawDead := false
 	for ctx.Err() == nil {
 		second, secondID, err := readSessionConsistency(ctx, db)
 		if err != nil {
-			if !sawDead && errors.Is(err, mysql.ErrInvalidConn) {
+			if !sawDead && (errors.Is(err, mysql.ErrInvalidConn) || errors.Is(err, driver.ErrBadConn)) {
 				sawDead = true
 				continue
 			}
