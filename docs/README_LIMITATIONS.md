@@ -80,8 +80,6 @@ schema name.
   even where MySQL keeps them apart.
 - Two servers sharing a `server_uuid` (a clone of another's data directory) are one server to
   GoArchive. [Remedy](README_VALIDATION.md#src_dest_identity_check)
-- Each connection must reach one backend for the whole run; a proxy that routes one account's
-  statements to different servers is unsupported.
 
 #### InnoDB only
 
@@ -142,8 +140,7 @@ A cascade between two job tables is redundant work that GoArchive does not accou
 
 #### Database triggers
 
-GoArchive cannot see logic in triggers: a source `DELETE` trigger that changes other tables has
-side effects GoArchive does not verify.
+With `--force-triggers`, GoArchive does not verify the side effects of source `DELETE` triggers.
 
 ---
 
@@ -188,9 +185,8 @@ its own rerun finishes that work. Its limits:
 - **Not detected:** a stopped job recorded on a replica of this source.
 - **One registry:** a stopped job tracked in another `job_schema` does not block.
 
-The locks live on one server. Every connection must reach one backend for the whole run (see
-[Source and destination must be different databases](#source-and-destination-must-be-different-databases)):
-a read/write-splitting proxy could send the locks to a replica while the deletes go to the
+The locks live on one server. Every connection must reach one backend for the whole run.
+A read/write-splitting proxy could send the locks to a replica while the deletes go to the
 primary. A copy-only job reading a replica and an archive writing its primary are not
 serialized; the [run contract](#no-ddl-and-no-concurrent-writes-during-a-run-contract) covers
 that case.
@@ -234,8 +230,7 @@ writes it already holds the credentials it names.
 
 ## Environment
 
-Servers other than Oracle MySQL and Percona Server (MariaDB included) are not supported, and
-neither are tables in a storage engine other than InnoDB.
+Servers other than Oracle MySQL and Percona Server (MariaDB included) are not supported.
 
 MySQL 5.7 and earlier are not supported, and neither is any 8.0 release below **8.0.40**. Nothing
 enforces the floor: an older server can fail at any point where it meets behaviour the library
