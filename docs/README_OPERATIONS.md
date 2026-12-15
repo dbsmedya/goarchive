@@ -35,8 +35,8 @@ other docs link here rather than restating it (README's badges show only the flo
 
 - **MySQL**: Oracle MySQL or Percona Server **8.0.40+**, with **InnoDB** tables. Each release is
   gated on Oracle MySQL 8.0.40, 8.4.11 and 9.7.1, and on Percona Server 8.0.46, 8.4.11 and 9.7.1.
-  Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7, and was not run on Percona
-  Server.
+  Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7. Percona Server is not in that gate:
+  GoArchive's group suites passed once on Percona Server 8.0.46, 8.4.11 and 9.7.1, outside the gate.
 - **Go**: 1.26 or later to build from source
   ([Installation from Source](../INSTALL.md#installation-from-source)).
 - **dbsgomysql**: the [dbsgomysql](https://github.com/dbsmedya/dbsgomysql) library supplies the

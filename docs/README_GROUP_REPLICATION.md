@@ -35,8 +35,9 @@ Replication reads the same facts, finds no group and prints nothing.
 - **Named messages.** [A failover's backlog](#a-failovers-backlog) and
   [a transaction over the size limit](#a-transaction-over-the-size-limit) each have their own named messages.
 - **The grant.** The group reads need one grant on the source, described in [Grants](#grants).
-- **Tested servers.** Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7, and was not run on
-  Percona Server ([Supported versions](README_OPERATIONS.md#supported-versions)).
+- **Tested servers.** Group Replication support is gated on Oracle MySQL 8.0, 8.4 and 9.7. On Percona Server it is
+  not gated: GoArchive's group suites passed once on 8.0.46, 8.4.11 and 9.7.1, outside the gate
+  ([Supported versions](README_OPERATIONS.md#supported-versions)).
 
 ### Single-primary groups are supported
 3.1 supports Group Replication groups in single-primary mode, as the source or as the destination. A group in

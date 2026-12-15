@@ -249,7 +249,8 @@ says that MySQL's error does not name the cause; the 3231 message states it, as 
 never commits a transaction after one of its statements failed, so a 3100 that would follow a 3231 is not seen.
 
 **Still open.** Percona and limits other than 4096 were not run; the 16-byte figure is from 9.7.4 only; whether
-the member's error log has a line for 3231 was not recorded.
+the member's error log has a line for 3231 was not recorded. GoArchive's group suites, whose tests meet errors 3100
+and 3231 on a group, passed once on Percona Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).
 
 ---
 
@@ -304,4 +305,5 @@ not make: it does not rely on the window to behave as measured, and a server tha
 **Still open.** Percona was not run, and the held write of the row above was measured on one series. The backlog was held by a lock on the applier and not by a slow apply, so
 the plugin's log line is what ties the lift of `super_read_only` to the apply. Nothing documents the window, so
 a later server may behave as the manual says. Eight hours were not waited for, and the investigation into the
-window itself is deferred.
+window itself is deferred. GoArchive's failover tests with a backlog on the new primary passed once on Percona
+Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).
