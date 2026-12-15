@@ -713,6 +713,101 @@ func TestGatePassRevalidatedAfterTheFinalLog(t *testing.T) {
 	}
 }
 
+// TestGateStopDuringRecoveryLogging (RC1-1): the call still holds while it writes
+// the recovery and resumption entries. Deliver the stop inside each write.
+func TestGateStopDuringRecoveryLogging(t *testing.T) {
+	const recovered, resuming = "replication recovered:", "replication gate passed:"
+	for _, tc := range []struct {
+		name, during  string
+		cancel, lower bool
+	}{
+		{"recovery_stop", recovered, false, false},
+		{"recovery_cancel_and_stop", recovered, true, false},
+		{"resuming_stop", resuming, false, false},
+		{"resuming_cancel_and_stop", resuming, true, false},
+		{"resuming_stop_and_setting", resuming, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stop := make(chan struct{})
+			r := &fakeReader{responses: []readerResult{
+				okRes(lagSnapshot(70)), okRes(lagSnapshot(40)), okRes(lagSnapshot(0)),
+			}}
+			h := newStoreHarness(t, time.Minute, 60, 5, r)
+			recordSleeps(h)
+			obs := observeGate(t, h)
+			fired := false
+			obs.on = func(msg string) {
+				if fired || !strings.HasPrefix(msg, tc.during) {
+					return
+				}
+				fired = true
+				if h.gate.Record().HoldingSince.IsZero() {
+					t.Fatal("the hold was already cleared during the log write")
+				}
+				close(stop)
+				if tc.cancel {
+					cancel()
+				}
+				if tc.lower {
+					setGate(t, h.store, tuning.SecondsBehindSourceWithin, "10")
+				}
+			}
+
+			err := h.gate.WaitForLag(ctx, stop)
+			if !fired {
+				t.Fatalf("stop never fired during %q", tc.during)
+			}
+			want := ErrStopped
+			if tc.cancel {
+				want = context.Canceled
+			}
+			if !errors.Is(err, want) || (tc.cancel && errors.Is(err, ErrStopped)) {
+				t.Errorf("WaitForLag = %v, want %v", err, want)
+			}
+			rec := h.gate.Record()
+			if r.calls != 2 || !rec.LastPass.IsZero() || !rec.HoldingSince.IsZero() {
+				t.Errorf("reads = %d, LastPass = %v, HoldingSince = %v, want two reads and both times zero",
+					r.calls, rec.LastPass, rec.HoldingSince)
+			}
+
+			// Check both levels in write order. Only an already written pass needs
+			// a correction. A settings retry would add a third read and its own line.
+			wantLog := []string{"warn replication hold:", "info " + recovered}
+			if tc.during == resuming {
+				cause := "a stop request"
+				if tc.cancel {
+					cause = "the run was cancelled"
+				}
+				wantLog = append(wantLog, "info "+resuming, "info replication gate: "+cause)
+				if countWith(obs.infos(), "the pass above does not stand") != 1 {
+					t.Error("want one correction of the resumption entry")
+				}
+			}
+			if !tc.cancel {
+				wantLog = append(wantLog, "warn "+stopLine)
+			}
+			for i, entry := range obs.lines {
+				line := entry["level"].(string) + " " + entry["msg"].(string)
+				t.Log(line)
+				if i >= len(wantLog) || !strings.HasPrefix(line, wantLog[i]) {
+					t.Errorf("unexpected log line %d, want prefixes %q", i+1, wantLog)
+				}
+			}
+			if len(obs.lines) < len(wantLog) {
+				t.Errorf("missing log lines starting with %q", wantLog[len(obs.lines):])
+			}
+
+			// Still inside the TTL. A stopped pass must not let the next DELETE through.
+			before := r.calls
+			if err := h.gate.WaitForLag(context.Background(), nil); err != nil || r.calls-before != 1 {
+				t.Errorf("next call = %v, fresh reads = %d, want success after one read", err, r.calls-before)
+			}
+		})
+	}
+}
+
 // waitBlockedOnGateMutex returns when some goroutine in WaitForLag is waiting for a mutex, by looking
 // at the goroutine stacks: the test may then act while a call is certainly inside the decision.
 func waitBlockedOnGateMutex(t *testing.T) {
