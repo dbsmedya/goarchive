@@ -1,0 +1,199 @@
+# Run the group gate on Percona for a major release or its release candidates.
+# See tests/README.md for the release SHA and the first run before this reaches main.
+name: Percona verify
+
+on:
+  push:
+    branches: ['verify-percona/**']
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full 40-character commit SHA to verify'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: percona-verify-${{ inputs.sha || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # Since 26.7, Oracle publishes one current MySQL Shell for supported server releases.
+  # Each calendar release supersedes the last. Pin it for reproducibility and advance
+  # the verification workflows together when adopting the next Shell release.
+  MYSQLSH_DEB: mysql-shell_26.10.0-1ubuntu24.04_amd64.deb
+
+jobs:
+  target:
+    name: Target commit
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - id: sha
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          sha="${INPUT_SHA:-$PUSH_SHA}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::not a full commit SHA: $sha"; exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  integration-group:
+    name: Integration on the group estate, ${{ matrix.image }}
+    needs: target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TOPOLOGY: group
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        # Keep Percona pins and order in sync with gate-verify.yml's plain jobs.
+        image:
+          - percona/percona-server:8.0.46-37
+          - percona/percona-server:8.4.11-11
+          - percona/percona-server:9.7.1-1
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install MySQL Shell
+        run: |
+          curl -fsSLo "/tmp/$MYSQLSH_DEB" "https://dev.mysql.com/get/Downloads/MySQL-Shell/$MYSQLSH_DEB"
+          sudo apt-get install -y "/tmp/$MYSQLSH_DEB"
+          mysqlsh --version
+      - name: Gate, part integration
+        env:
+          GA_ESTATE_IMAGE: ${{ matrix.image }}
+        run: |
+          cp tests/dot.env.group tests/.env.group
+          set -a; . tests/.env.group; set +a
+          make e2e-setup
+          bash tests/scripts/run-gate.sh --part integration
+      - name: Server version
+        if: always()
+        run: |
+          . tests/scripts/topology.sh
+          docker exec "$ESTATE_SOURCE" mysql -uroot -p"$(grep ^MYSQL_ROOT_PASSWORD= "tests/$ESTATE_ENV" | cut -d= -f2)" -N -e 'SELECT @@version' > tests/results/gate/server-version.txt 2>/dev/null || true
+      # A run that fails keeps what the estate's containers say: an OOM kill of a server leaves nothing in its log,
+      # only in the container's state. Logs and state only: `docker inspect` of the whole container prints its
+      # environment, which holds the estate's password.
+      - name: Estate containers
+        if: failure()
+        run: |
+          . tests/scripts/topology.sh
+          mkdir -p tests/results/gate/containers
+          for c in $ESTATE_CONTAINERS; do
+            docker logs "$c" > "tests/results/gate/containers/$c.log" 2>&1 || true
+            docker inspect --format '{{json .State}}' "$c" > "tests/results/gate/containers/$c.state.json" 2>&1 || true
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-group-integration-${{ strategy.job-index }}
+          path: tests/results/gate/
+          if-no-files-found: warn
+
+  e2e-group:
+    name: E2E on the group estate, ${{ matrix.image }}
+    needs: target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TOPOLOGY: group
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        # Keep Percona pins and order in sync with gate-verify.yml's plain jobs.
+        image:
+          - percona/percona-server:8.0.46-37
+          - percona/percona-server:8.4.11-11
+          - percona/percona-server:9.7.1-1
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install MySQL Shell
+        run: |
+          curl -fsSLo "/tmp/$MYSQLSH_DEB" "https://dev.mysql.com/get/Downloads/MySQL-Shell/$MYSQLSH_DEB"
+          sudo apt-get install -y "/tmp/$MYSQLSH_DEB"
+          mysqlsh --version
+      # E2E 20 sends the control socket's documented lines with nc -U and socat, as a script without
+      # the binary would, and fails (not skips) when a tool is missing.
+      - name: Install the control socket test tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq netcat-openbsd socat
+      - name: Gate, part e2e
+        env:
+          GA_ESTATE_IMAGE: ${{ matrix.image }}
+        run: |
+          cp tests/dot.env.group tests/.env.group
+          set -a; . tests/.env.group; set +a
+          make e2e-setup
+          bash tests/scripts/run-gate.sh --part e2e
+      - name: Server version
+        if: always()
+        run: |
+          . tests/scripts/topology.sh
+          docker exec "$ESTATE_SOURCE" mysql -uroot -p"$(grep ^MYSQL_ROOT_PASSWORD= "tests/$ESTATE_ENV" | cut -d= -f2)" -N -e 'SELECT @@version' > tests/results/gate/server-version.txt 2>/dev/null || true
+      # A run that fails keeps what the estate's containers say: an OOM kill of a server leaves nothing in its log,
+      # only in the container's state. Logs and state only: `docker inspect` of the whole container prints its
+      # environment, which holds the estate's password.
+      - name: Estate containers
+        if: failure()
+        run: |
+          . tests/scripts/topology.sh
+          mkdir -p tests/results/gate/containers
+          for c in $ESTATE_CONTAINERS; do
+            docker logs "$c" > "tests/results/gate/containers/$c.log" 2>&1 || true
+            docker inspect --format '{{json .State}}' "$c" > "tests/results/gate/containers/$c.state.json" 2>&1 || true
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-group-e2e-${{ strategy.job-index }}
+          path: tests/results/gate/
+          if-no-files-found: warn
+
+  summary:
+    name: Summary
+    needs: [target, integration-group, e2e-group]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+      - uses: actions/download-artifact@v5
+        with:
+          path: evidence
+      - name: Summarize
+        # Require both job results as well as both certified parts of each group gate.
+        env:
+          TARGET_SHA: ${{ needs.target.outputs.sha }}
+          TARGET_RESULT: ${{ needs.target.result }}
+          INTEGRATION_GROUP_RESULT: ${{ needs.integration-group.result }}
+          E2E_GROUP_RESULT: ${{ needs.e2e-group.result }}
+        run: |
+          set -o pipefail
+          bash tests/envmatrix/gh-summary.sh evidence "$TARGET_SHA" 0 0 3 \
+            "target=$TARGET_RESULT" \
+            "integration-group=$INTEGRATION_GROUP_RESULT" "e2e-group=$E2E_GROUP_RESULT" | tee percona-verify.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # Keep the summary outside gate-* so a rerun only counts gate evidence.
+          name: summary-percona
+          path: percona-verify.md
