@@ -586,8 +586,8 @@ With `replication.enabled: true` ([options](README_CONFIGURATION.md#replication)
 checks every configured replica **immediately before every delete chunk**, recovery's included
 (after that chunk's `delete_sleep_seconds` pause, so the check is the last step before the
 statement), and before a purge batch logs its roots, and **holds the job** while any of them is
-unhealthy. The same run
-continues once the whole fleet is healthy again: a hold is a pause, not a failure. Copy-only
+unhealthy. The same run continues once the whole fleet is healthy again unless a
+[stop ends the hold](#what-you-see-while-it-holds). Copy-only
 never deletes, so it is never gated; throttle it with `sleep_seconds` or pause it with the
 [sentinel](#pausing-a-run-sentinel_file).
 
@@ -623,10 +623,11 @@ figures whether or not a line was written, so it shows such a reason while it la
 replication hold: server replica1.internal:3306 unhealthy (channel <default>: lag=42s tolerance=10s); job held, retrying in 5s
 ```
 
-Healthy servers stay silent. A recovered server logs one `INFO` line, and the last one to recover
-logs another with the total hold; with `--progress` and a log file, the hold and both recovery
-lines also reach stderr. If the reason changes while a server is still down, the held
-time keeps accumulating. A hold keeps no source session open, so it can last as long as the
+Healthy servers stay silent. Each recovered server gets one `INFO` line. Once all are healthy,
+the gate checks for a stop before logging `job resuming` with the total hold time.
+With `--progress` and a log file, the hold, recovery and resumption lines also reach stderr.
+If the reason changes while a server is still down, the held time keeps accumulating.
+A hold keeps no source session open, so it can last as long as the
 replicas need. A first `SIGTERM` or `SIGINT` ends it without waiting for them to recover
 ([Graceful shutdown](#graceful-shutdown) names the one check it may wait for), with one more `WARN` line, which reaches stderr as the
 hold lines do:
@@ -634,6 +635,11 @@ hold lines do:
 ```
 replication hold ended by a stop request; job held 2h14m5s
 ```
+
+A stop that arrives while the gate is writing the `job resuming` line still ends the hold.
+That line stays. One more `INFO` line says `the pass above does not stand, and the job does not resume`.
+The `WARN` line follows. No `DELETE` runs on that pass. If a second signal cancels the run
+during the same write, the gate writes only the `INFO` correction.
 
 ### What can change while it runs
 
@@ -653,11 +659,11 @@ under way is not missed. What the log shows depends on when the change is found:
 - **A failing round whose wait a gate setting cuts short** says so: `replication gate settings changed: the
   fleet is judged again at once, not in 5s`, since the last hold line written may have said
   `retrying in 5s`.
-- **A change that arrives while a pass's own entries are being written** finds the "recovered" and "job
-  resuming" lines already out. They stay, and one more line says that the pass above does not stand
-  (`replication gate settings changed while the pass was being written: …`). The call's hold, and so the
-  rules for a stop, go on from where the call began to hold; the per-server hold entries that those
-  "recovered" lines ended are gone, so a server that still fails at the new settings starts a new one.
+- **A gate setting change during the log writes** triggers a retry unless a stop or cancellation
+  ends the hold. On a retry the "recovered" and "job resuming" lines stay. One more line says
+  the pass above does not stand (`replication gate settings changed while the pass was being written: …`).
+  The call keeps its original hold time and the same stop rules. Each "recovered" line ended
+  that server's hold, so a server that still fails at the new settings starts a new one.
 
 A tolerance or a group bound raised above its configured value goes
 one step at a time ([the step rule](README_RUNTIME_CONTROL.md#the-tolerances-step-rule-and-the-warning)). `cache_ttl` is startup

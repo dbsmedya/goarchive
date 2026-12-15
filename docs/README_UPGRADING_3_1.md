@@ -411,7 +411,9 @@ servers, sees.
   ([`logging:`](README_CONFIGURATION.md#logging)).
 - **A run can log entries that 3.0 did not have:** the `Group Replication:` block, when the source or the
   destination is configured for a group ([What you see](README_GROUP_REPLICATION.md#what-you-see)), and
-  `Control socket: <path>`, when control is enabled.
+  `Control socket: <path>`, when control is enabled. Even a plain `SIGTERM` can lead to
+  [a correction](README_OPERATIONS.md#what-you-see-while-it-holds) after `job resuming`.
+  A parser must read the next line before counting the job as resumed.
 - **A delete's sleep comes before its gate.** Each `DELETE` sleeps `delete_sleep_seconds`, then passes the
   replication gate, then runs. 3.0 passed the gate first and then slept
   ([Replication gating](README_OPERATIONS.md#replication-gating)).
