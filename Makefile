@@ -260,7 +260,8 @@ e2e:
 
 # The bare test run. Named for its precondition: it refuses unless `make e2e-setup`
 # seeded the estate, so a run starts from rebuilt containers and inherits no
-# MySQL-level state. Each test reloads Sakila itself (tests/scripts/require-e2e-seed.sh).
+# MySQL-level state. Each test reloads Sakila itself (reset_source_database in
+# tests/e2e/lib/estate.sh; measured in tests/scripts/require-e2e-seed.sh's header).
 .PHONY: e2e-tests-must-run-after-setup
 e2e-tests-must-run-after-setup:
 	@bash tests/scripts/require-e2e-seed.sh

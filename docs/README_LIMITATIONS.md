@@ -140,7 +140,7 @@ A cascade between two job tables is redundant work that GoArchive does not accou
 
 #### Database triggers
 
-With `--force-triggers`, GoArchive does not verify the side effects of source `DELETE` triggers.
+GoArchive does not verify the side effects of source `DELETE` triggers.
 
 ---
 
