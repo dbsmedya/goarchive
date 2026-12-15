@@ -153,8 +153,8 @@ is expected; a SKIP of any other test, or of a listed test in an environment tha
 is a finding and is reported by name with its reason.
 
 *Matrix verify* and *Gate verify* start on the dev→main pull request. The release coordinator
-starts *Percona verify* by hand on each major release commit (x.y.0) and each of its release
-candidates. Patch releases do not need it. See `tests/README.md` → *The full matrix runs on
+starts *Percona verify* by hand on the dev→main pull request of each major release (x.y.0), on
+its head SHA. Prereleases and patch releases do not need it. See `tests/README.md` → *The full matrix runs on
 GitHub* for the jobs and triggers.
 
 The coordinating agent reads the summary tables and checks the skips against *GitHub Linux*

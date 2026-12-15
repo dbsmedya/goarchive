@@ -85,8 +85,8 @@ that PR, which cancels the earlier run. For an ad hoc run, a push to a `verify-g
 
 ### 6. Percona verify (`percona-verify.yml`)
 
-Run it by hand on each major release commit (x.y.0) and its release candidates.
-Patch releases do not need it. Use `workflow_dispatch` with the full commit SHA
+Run it by hand on the pull request into `main` of each major release (x.y.0), on its
+head SHA, beside *Gate verify* and *Matrix verify*. Prereleases and patch releases do not need it. Use `workflow_dispatch` with the full commit SHA
 or push `verify-percona/<sha7>` for the first run before the workflow reaches `main`.
 Pull requests do not trigger it.
 
