@@ -58,7 +58,8 @@ chmod +x goarchive-<version>-linux-amd64
 
 Each release is also published as `ghcr.io/dbsmedya/goarchive:<version>`, tagged with the release
 version without the leading `v`; a stable release is also tagged `<major>.<minor>` and `latest`.
-Branch and `sha-` tags are development builds. Use a version tag:
+Branch tags are development builds, and `sha-` tags are commit aliases that can point to either a
+release or a branch build. Use a version tag:
 
 ```bash
 docker run --rm ghcr.io/dbsmedya/goarchive:<version> --version
