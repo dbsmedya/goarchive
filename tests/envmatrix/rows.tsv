@@ -4,7 +4,7 @@
 #           init:    a fresh pair of MX_IMAGE with an extra cnf (settable only at initialization)
 #           version: a fresh, unmutated pair of another image
 #           group:   dbsgomysql's Group Replication cluster as the source, with a fresh
-#                    destination; the unfinished-work guard tests only
+#                    destination for selected unfinished-work guard and lock tests
 #   setup   dynamic: the SQL, run on both servers ("-" for none), or on the destination only
 #           when it starts with "dst:" (PKT-1); init: the cnf, relative to this directory;
 #           version: the image; group: the image of dbsgomysql's Group Replication cluster
