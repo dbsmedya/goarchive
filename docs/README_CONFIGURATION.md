@@ -39,6 +39,9 @@ its line; a YAML parse error reports the line where the parser has one:
 - **Unknown keys are refused.** Key names are exact and lowercase.
 - **One YAML document per file:** a second document after `---` is refused.
 - **Each job type accepts only the settings it uses** ([`jobs:`](#jobs)).
+- **Values are taken as written.** The file expands no environment variable: `${NAME}` is sent as
+  those characters. To keep a password out of the file, use
+  [`login_path` or `password_file`](#where-the-user-and-password-come-from).
 
 Only `--log-level`, `--log-format` and `--verification` override the file. Batch sizes, sleeps
 and the sentinel file are file-only at the start of a run, deliberately: one file holds many jobs,
@@ -528,7 +531,8 @@ AF_UNIX socket (Windows 10 version 1803 and later), `socket_dir` must be an abso
 default directory is `<profile>\.goarchive\run`, where `<profile>` is the profile directory Windows records
 for the account, not `%USERPROFILE%` or `%LOCALAPPDATA%`; an account with no profile directory has no
 default. Not enforced there: the directory's owner and mode, the socket's mode, and the same-user rule
-([Security](README_RUNTIME_CONTROL.md#security)).
+([Security](README_RUNTIME_CONTROL.md#security)). A client other than `goarchive control` follows the
+protocol's Windows rule ([The protocol contract](README_RUNTIME_CONTROL.md#the-protocol-contract)).
 
 On Windows a job with control enabled may not carry a reserved device name. Windows reserves `CON`, `PRN`,
 `AUX`, `NUL`, `COM1` to `COM9` and `LPT1` to `LPT9` in every directory, in any letter case and, by Microsoft's
