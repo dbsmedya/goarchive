@@ -17,9 +17,9 @@ the file.
 ```
 tests/e2e/
 ├── lib/                    the harness: shared, written once
-├── validation/    02 10 11 12 18 19  configs that MUST fail preflight
+├── validation/    02 10 11 12 18 19  validate must fail
 ├── archive/       01 03 04 05 14 20  copy → verify → delete
-├── purge/         06 13 15        exact deletion and live replication hold
+├── purge/         06 13 15 17     exact deletion and live replication holds
 ├── copy-only/     07 16           copy without deleting
 └── resume/        08 09           interrupt a live run, then finish it
 ```
@@ -55,20 +55,20 @@ orphan_checks="payment:rental_id:rental:rental_id"
 | `test_desc` | one line, printed when the test starts |
 | `config_file` | a **rendered** config in `../configs/` — the tracked artifact is the `.yaml.template` |
 | `tables` | tables to count, in source order |
-| `mode` | `working` — runs to completion · `example` — must fail preflight |
+| `mode` | `working` runs to completion. For `example`, `validate` must fail with the expected error. |
 | `expected_error` | `example` only: the error category the failure must name |
 | `source_account` | `example` only: `recipe` \| `recipe-trigger` — `validate` runs as `ga3e2e_recipe`, created with the documented source recipe and dropped after; see `validation/README.md` |
 | `force_triggers` | `example` only: `yes` (default) \| `no` — `no` runs `validate` without `--force-triggers` |
 | `expected_detail` | `example` only: a second, **literal** substring the failure must hold |
 | `command` | `working` only: `archive` \| `purge` \| `copy-only` |
-| `verify_method` | the method the run must report, or `none` to assert none ran |
+| `verify_method` | Expected `verification` method in the closing `Run completed` log entry. With `none`, the `verified` field must be absent. |
 | `min_duration` | pacing floor in seconds — formula in `../README.md` |
 | `expected_rows` | exact rows moved, **one per entry in `tables`, same order** |
 | `orphan_checks` | `child:fk:parent:parent_pk`, space-separated; a composite key joins its columns with `+` (`km_item:order_id+line_no:km_line:order_id+line_no`) |
 | `interrupt` | *(resume only)* `graceful` \| `crash` — turns on the two-run arm |
 | `interrupt_after_batches` | *(resume only)* which batch to interrupt at |
 | `interrupt_expect_dest` | *(resume only)* destination rows required **exactly** at that point |
-| `replication_hold` | `stopped-applier` for the working purge replication witness; cannot be combined with `interrupt` |
+| `replication_hold` | `stopped-applier` or `stop-signal` for a working purge without `interrupt`. See [the replication hold declaration](#the-replication-hold-declaration). |
 | `control_socket` | `driven` for the archive that is run three times over its runtime control socket (test 20); needs `mode="working"`, `command="archive"` and no `interrupt` |
 
 Do **not** put `--force-triggers` anywhere. `run_archive_job` applies it per
@@ -168,8 +168,18 @@ needs `jq`, `nc` and `socat`; a missing tool fails it. `tests/harness`'s
 
 4. **Update the catalogue in `../README.md`** and the category's `README.md`.
 
-5. **Verify:** `./scripts/run-tests.sh --sakila -t NN` (or `--sakila-examples -t NN`).
-   Both `-t 7` and `-t 07` work.
+5. **Verify from the repository root.** The test needs a freshly seeded estate.
+   Each command below uses `--setup` to remove the test estate's data volumes
+   and seed it first. Choose one command and replace `NN` with the test number
+   (`7` and `07` both work).
+
+   ```bash
+   # Working test
+   bash tests/scripts/run-tests.sh --setup --sakila -t NN
+
+   # Validation demo
+   bash tests/scripts/run-tests.sh --setup --sakila-examples -t NN
+   ```
 
 ## Four invariants to know before editing `lib/`
 

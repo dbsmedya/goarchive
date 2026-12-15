@@ -30,7 +30,7 @@ const (
 	exitTimeout         = 6 // the client's own deadline passed: the connection, or the exchange
 	exitMalformedReply  = 7 // the reply is not a well-formed OK or ERR
 	exitRefusedEndpoint = 8 // the client's own check of the directory or the socket failed
-	exitTransport       = 9 // any other failure to connect or to exchange
+	exitTransport       = 9 // any other connection or exchange failure, or failure to write a validated OK reply to stdout
 )
 
 // controlError is a failure of `goarchive control` that carries its own exit code, so none falls
