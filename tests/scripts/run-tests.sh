@@ -127,8 +127,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --setup             Setup/reset test environment (docker + databases)"
             echo "  --sakila            Run the working E2E tests (01 film tree, 03 payment, 04 rental->payment, 05 payment+sha256, 06 payment purge, 07 rental->payment copy-only, 08 graceful resume, 09 crash replay, 13 purge replication hold, 14-16 key matrix, 17 purge stop during a hold, 20 archive driven over its control socket)"
             echo "  --sakila-examples   Run the validation-demonstration tests (02, 10, 11, 12, 18, 19)"
-            echo "                      These are DESIGNED to fail preflight; success"
-            echo "                      here means the failure matches documented expectation."
+            echo "                      validate must fail with the expected error category"
+            echo "                      and any required detail."
             echo "  -t, --test NUM      Run only the specified test number (works with"
             echo "                      either --sakila or --sakila-examples)"
             echo "  --unit-only         Run only Go unit tests"
@@ -252,15 +252,11 @@ main() {
         exit 0
     fi
 
-    # Run the validation demonstration tests — expected to fail preflight with
-    # documented error categories. What each one proves is NOT restated here; see
-    # tests/e2e/validation/README.md. (A list of tests in the dispatcher is a list
-    # that goes stale, which is how the working-suite comment above came to omit
-    # test 07.)
+    # In each demo validate must fail with the expected error. Test 12 fails
+    # while connecting, before preflight. See tests/e2e/validation/README.md.
     #
     # 10 and 11 are appended, not renumbered in: a number once given never moves,
     # because renumbering silently invalidates other phases' `Passed: N` counts.
-    # 01 moved to the working suite in M7b: 3.0 archives its composite keys.
     if [ "$SAKILA_EXAMPLES" = true ]; then
         run_e2e_suite "2 10 11 12 18 19" "validation demos"
         exit 0

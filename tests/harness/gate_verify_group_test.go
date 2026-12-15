@@ -173,8 +173,8 @@ func TestGateVerifyServerVersionComesFromTheTopology(t *testing.T) {
 }
 
 // TestTheGroupMatrixRowStays: the matrix keeps its `group_replication_source` row beside the group gate
-// (spec §9): the row runs the unfinished-work guard tests on a throwaway pair, the gate runs the estate's
-// whole suite.
+// (spec §9). The row selects unfinished-work guard and lock tests on a throwaway pair.
+// The gate runs the estate's full suite.
 func TestTheGroupMatrixRowStays(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "envmatrix", "rows.tsv"))
 	if err != nil {

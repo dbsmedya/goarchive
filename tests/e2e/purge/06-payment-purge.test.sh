@@ -11,9 +11,8 @@ tables="payment"
 mode="working"
 command="purge"
 
-# Purge never prints a verified line. "none" asserts the line is ABSENT --
-# so a purge that silently gained a verify stage, or an archive misconfigured
-# as a purge, fails instead of passing quietly.
+# "none" requires the closing "Run completed" log entry to omit the verified
+# field. This catches a purge that silently gained a verification stage.
 verify_method="none"
 
 # 8022 rows / batch_size 500 = 16 full batches and a 22-row last batch.

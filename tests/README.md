@@ -827,7 +827,7 @@ it; without it, it skips ([Expected skips](#expected-skips)).
 | `dynamic` | Takes a snapshot of the globals on a long-lived source/destination pair of `MX_IMAGE`, applies the row's `SET GLOBAL` to both servers (to the destination only when the setup starts with `dst:`), runs the suites, then restores the snapshot and compares it |
 | `init` | Starts a fresh pair with an extra `my.cnf` (for example `lower_case_table_names = 1`) |
 | `version` | Starts a fresh, unchanged pair of another image (Percona and Oracle, 8.0.40 to 9.7) |
-| `group` | Starts dbsgomysql's three-member Group Replication cluster ([cluster files](envmatrix/group/README.md)) as the source, with a fresh destination, and runs only the unfinished-work guard tests. That is the row's own scope and not a limit of the group: no suite needs a table without a primary key on a group source (a group refuses to write one, and the suites write such tables only on a destination, a plain server here), and the whole inventory runs on a group in the group estate ([The group estate](#the-group-estate)) and in *Gate verify*'s group jobs |
+| `group` | Uses dbsgomysql's three-member Group Replication cluster as the source and a fresh plain server as the destination. The row selects [unfinished-work guard and lock tests](envmatrix/group/README.md). [The group estate](#the-group-estate) runs the full suites locally and in *Gate verify*. |
 
 ```bash
 make env-matrix                                   # every row
@@ -1229,20 +1229,21 @@ installs it. Read from the workflows as written:
 
 ### GitHub matrix rows
 
-A row job runs the integration inventory on a throwaway pair, on an Ubuntu runner with `CI=true` that
-`matrix-verify.yml` gives no `socat`. It skips what *GitHub Linux* lists for the *Check* job, **the
-row tests of** *Integration on the local estate* **on every row but their own**, and the group-only
-tests of the same section on every row but a `group` row, which runs only the unfinished-work guard tests. These skip on a row
-instead:
+Each row uses a throwaway pair on an Ubuntu runner with `CI=true` and no `socat`.
+The `group` row selects [unfinished-work guard and lock tests](envmatrix/group/README.md).
+The other rows run the integration inventory. They skip what *GitHub Linux* lists for
+the *Check* job, the group-only tests and the row tests from *Integration on the local
+estate* outside their own rows. The following tests skip on a specific row.
 
 | Test | Why it skips | Where it runs |
 |---|---|---|
 | `TestCheckRangeWarningDetectsFullScanFallback`, `TestCheckRangeWarningFailsClosedWithoutRetainedWarnings` (`internal/key`), `TestMySQLRangeWarning` (`internal/tracking`) | row `max_allowed_packet_64k`: they send their statements straight to MySQL, past preflight, and no statement fits a 64 KiB packet | every other row, and the estate |
 | `TestMySQLSourceDeletePermission` | row `partial_revokes_on`: it needs `partial_revokes` OFF; `TestMySQLPartialRevokes` is that row's | every other row, and the estate |
 
-Not skips, so not rows here: `-skip` leaves out `TestMySQLLiveReplicationGate`, `TestMySQLStopDuringHold`
-and `TestMySQLStopNeverCutsAPass` (they drive db3, the estate's replica) from every row, and on GitHub
-`tests/envmatrix/gh-skip.txt`'s tests; a `group` row runs only the unfinished-work guard tests.
+The runner excludes `TestMySQLLiveReplicationGate`, `TestMySQLStopDuringHold` and
+`TestMySQLStopNeverCutsAPass` from every row with `-skip` because they drive db3, the estate's
+replica. On GitHub it also excludes the tests in `tests/envmatrix/gh-skip.txt`.
+Excluded tests and tests outside the group row's `-run` selection produce no SKIP line.
 
 ### No place above
 
