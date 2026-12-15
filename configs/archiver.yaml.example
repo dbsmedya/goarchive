@@ -7,6 +7,9 @@ source:
   port: 3306
   user: archiver
   password: change_me
+  # Or read credentials from MySQL's login file or a password file (never beside password):
+  # login_path: source_archiver             # replaces user and password
+  # password_file: /run/secrets/source.pw   # keeps user above, replaces password
   database: production
   tls: skip-verify  # disable, preferred, skip-verify, required
   max_connections: 10
@@ -19,6 +22,7 @@ destination:
   port: 3306
   user: archiver
   password: change_me
+  # login_path and password_file work here too (and on replication.servers)
   database: archive
   tls: skip-verify  # disable, preferred, skip-verify, required
   max_connections: 10
@@ -40,22 +44,34 @@ replication:
   seconds_behind_source_within: 10   # lag tolerance in seconds; 0 demands exact sync
   check_interval: 5                  # seconds between re-checks while holding
   cache_ttl: 15                      # seconds a PASSING verdict stays fresh; 0 = always check
+  # Required when any server below has type: group (applier and certification queue bounds, in transactions):
+  # group_applier_queue_within: 1000
+  # group_certifier_queue_within: 1000
   servers:
     - host: replica-db.internal
       port: 3306
       user: monitor                  # needs REPLICATION CLIENT
       password: change_me
       tls: preferred                 # disable, preferred, skip-verify, required
-      type: async                    # only 'async' is supported
+      type: async                    # async (a replica) or group (a Group Replication member, which also needs the two bounds)
       # Which replication channels to gate on. Omitted or [] gates on EVERY
       # channel the server reports. MySQL's default channel is named "" - an
       # empty name, not an absence - so [""] selects the default channel only.
       channels: []
+    # A Group Replication member (takes no channels; needs SELECT on
+    # performance_schema.replication_group_members and replication_group_member_stats
+    # instead of REPLICATION CLIENT):
+    # - host: gr-member.internal
+    #   port: 3306
+    #   login_path: gr_monitor
+    #   tls: required
+    #   type: group
 
 # Runtime control (optional, off by default; only this file turns it on). A run with
 # control enabled listens on a private Unix socket while it works: ask it for its
-# state, pause or stop it, slow it down or bring it back (batch sizes, sleeps and the
-# replication tolerance, never above what is configured here). It can be set per job,
+# state, pause or stop it, or change its settings (batch sizes up to their configured
+# values; sleeps and check_interval; and the lag tolerance and Group Replication queue
+# bounds, above their configured values one step at a time). It can be set per job,
 # and the job's value wins. See docs/README_RUNTIME_CONTROL.md, "Runtime control".
 #
 # The socket is <socket_dir>/<job>.sock. socket_dir is an absolute path; left out, it is
