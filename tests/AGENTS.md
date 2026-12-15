@@ -167,8 +167,8 @@ Measured by their runners, never calculated from a diff. The coordinator updates
 after the runner reports; a gate agent never edits it. Each item holds its latest measurement
 only; the earlier ones are in this file's git history.
 
-- **Integration inventory, plain estate:** locally `PASS=2932 FAIL=0 SKIP=71`, measured by the
-  gate run `20261214T220645Z-19204` on 2026-12-14, at `1876cc4`. On GitHub
+- **Integration inventory, plain estate:** locally `PASS=2938 FAIL=0 SKIP=71`, measured by the
+  gate run `20261215T015837Z-69326` on 2026-12-15, at `da5e45e`. On GitHub
   `PASS=2933 FAIL=0 SKIP=74` on each of six images, measured by
   [Gate verify 49420037509](https://github.com/dbsmedya/goarchive/actions/runs/49420037509)
   on 2026-12-14 UTC at `cdde187`. For platform differences see
@@ -176,19 +176,18 @@ only; the earlier ones are in this file's git history.
   tag compiles in the product packages, including unit tests. It excludes `tests/harness`.
   Re-measure after adding or removing tagged tests.
 - **Gate duration:** the whole gate must finish within 900 s (15 min), a ceiling the verdict
-  checks from `run.tsv` (step 5). The last whole local gate took 665 s, on the local inventory
-  above (run `20261214T220645Z-19204`, at `1876cc4`).
+  checks from `run.tsv` (step 5). The last whole local gate took 608 s, on the local inventory
+  above (run `20261215T015837Z-69326`, at `da5e45e`).
 - **The group estate's gate (GRG-1):** the gate with `TOPOLOGY=group` and `tests/.env.group`
   loaded, as the two parts `run-gate.sh --part integration` and `--part e2e`. It has its own
   inventory and times: the 900 s ceiling above is the whole plain gate's, and the group estate's
   integration stage runs one package at a time. On GitHub, all three images had
   `PASS=3037 FAIL=0 SKIP=17` in Gate verify 49420037509 at `cdde187`. Each of the nine
   plain and group E2E jobs passed 14 working tests and six examples with zero failures.
-  On a Mac at `1919cbf` with 8.4.13, the parts ran separately. Integration recorded
-  `PASS=2685 FAIL=0 SKIP=10` in 612 s (run
-  `20261116T225417Z-30688`). E2E recorded `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in
-  367 s (run `20261116T230455Z-49179`). The plain estate's e2e part took 321 s at the same SHA
-  (run `20261116T231136Z-55139`).
+  On a Mac at `5b73ffa` with `percona/percona-server:8.4.11-11`, the parts ran separately.
+  Integration recorded `PASS=3036 FAIL=0 SKIP=14` in 587 s (run `20261215T011953Z-38303`); the
+  four tests that compile only on Linux are absent, and three that GitHub skips run. E2E recorded
+  `Passed: 14 Failed: 0` and `Passed: 6 Failed: 0` in 368 s (run `20261215T013025Z-15658`).
 - **Release verification on GitHub** at `cdde187` on 2026-12-14 UTC. Gate verify 49420037509
   passed 20 of 20 jobs in 17 min 21 s.
   [Matrix verify 49420043433](https://github.com/dbsmedya/goarchive/actions/runs/49420043433)
