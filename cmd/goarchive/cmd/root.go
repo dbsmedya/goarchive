@@ -12,7 +12,7 @@ import (
 
 // Version information (set via ldflags at build time)
 var (
-	Version = "3.1.0-beta.2"
+	Version = "3.1.0-RC.1"
 	Commit  = "unknown"
 )
 
