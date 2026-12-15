@@ -6,7 +6,7 @@ as [`configs/archiver.yaml.example`](../configs/archiver.yaml.example).
 **Related:** [Validation & Preflight](README_VALIDATION.md) ·
 [Permissions](README_PERMISSIONS.md) · [Operations](README_OPERATIONS.md) ·
 [Limitations](README_LIMITATIONS.md) · [Upgrading to 3.0](README_UPGRADING_3_0.md) ·
-[← Back to README](../README.md)
+[Upgrading to 3.1](README_UPGRADING_3_1.md) · [← Back to README](../README.md)
 
 ---
 
@@ -199,10 +199,11 @@ tracking tables, so its account needs `CREATE` there
 
 **One `job_schema` per source server where database names repeat.** A job that stopped with
 unfinished work holds its tables against the other jobs in its registry on the same source
-data. Where a server cannot tell its data from another's (no `gtid_mode = ON`, a Group
-Replication member, or shards provisioned from one another), every source database of the same
-name in one registry counts as one, so one server's stopped job holds the same-named tables of
-every other server ([Sequential by design](README_LIMITATIONS.md#sequential-by-design)). A
+data. Where a server cannot tell its data from another's (no `gtid_mode = ON`, or a Group
+Replication member), every source database of the same name in one registry counts as one, and
+shards provisioned from one another carry each other's uuids in `gtid_executed`, so one server's
+stopped job holds the same-named tables of the other server
+([Sequential by design](README_LIMITATIONS.md#sequential-by-design)). A
 `job_schema` per source server keeps them apart.
 
 ---
@@ -292,8 +293,9 @@ MySQL's default channel is **named `""`** — an empty name, not an absence:
 
 A listed channel missing from the server fails the check rather than being ignored. Logs show
 the default channel as `<default>`. Two servers may not share a `host:port`, and one server may
-not list a channel twice. Each monitored account needs
-[`REPLICATION CLIENT`](README_PERMISSIONS.md#monitored-replicas-optional). Per-server settings
+not list a channel twice. Each monitored asynchronous replica's account needs
+[`REPLICATION CLIENT`](README_PERMISSIONS.md#monitored-replicas-optional) (a `type: group` server
+uses the two `performance_schema` grants instead). Per-server settings
 are validated whenever present, even with `enabled: false`, so a disabled block cannot hide a
 typo.
 
@@ -317,6 +319,7 @@ the command line must match exactly.
 | `processing` | [Per-job processing](#per-job-overrides-and-precedence); a copy-only job may not set `batch_delete_size` or `delete_sleep_seconds` | no |
 | `verification` | [Per-job verification](#verification); not on purge jobs | no |
 | `logging` | [Per-job logging](#per-job-overrides-and-precedence) | no |
+| `control` | [Per-job runtime control](#per-job-overrides-and-precedence) | no |
 
 ### `where` is mandatory
 
@@ -388,8 +391,8 @@ foreign keys, the relations must mirror them, nesting and pairing included
 |--------|-------------|---------|
 | `batch_size` | Root keys per batch, and the most keys any copy, verification or discovery statement addresses. Positive | `1000` |
 | `batch_delete_size` | Keys per `DELETE` chunk. Positive | `500` |
-| `sleep_seconds` | Pause between batches; fractions accepted. Not negative, finite | `1` |
-| `delete_sleep_seconds` | Pause between consecutive delete chunks of a batch, across tables; fractions accepted. Not negative, finite | `0` |
+| `sleep_seconds` | Pause between batches; fractions accepted. Not negative, finite, and must fit a duration (less than `9.2e9` seconds) | `1` |
+| `delete_sleep_seconds` | Pause between consecutive delete chunks of a batch, across tables; fractions accepted. Not negative, finite, and must fit a duration (less than `9.2e9` seconds) | `0` |
 | `sentinel_file` | While this path exists, the run pauses before its next batch | _(empty)_ |
 
 How to choose values: [Tuning throughput](README_OPERATIONS.md#tuning-throughput). The statement
@@ -423,7 +426,7 @@ One value, globally or per job:
 |-------|----------|-------|
 | `sha256` (default) | a row count and one SHA-256 over every copied row, per table, on both servers | Detects a changed value ([how rows are hashed](README_VALIDATION.md#sha256-verification)) |
 | `count` | each table's row count on both servers against the keys requested | Proves which keys landed, not their values: a transliterated or truncated text goes unseen, so a non-key charset difference is fatal under it ([Charset and collation](README_VALIDATION.md#charset-and-collation)); a warning is printed before the run, and a further one names the job's JSON columns ([why](README_COMPAT.md#json-values-that-do-not-survive-a-text-copy)) |
-| `none` | nothing | Conversion warnings (1264, 1265, 1292, 1366) are accepted and counted, and an archive then deletes the source rows; a warning is printed before the run, and a further one names the job's JSON columns |
+| `none` | nothing | Conversion warnings (1264, 1265, 1292, 1366) are accepted and counted, and an archive then deletes the source rows. As under `count`, a non-key charset difference is fatal ([Charset and collation](README_VALIDATION.md#charset-and-collation)); a warning is printed before the run, and a further one names the job's JSON columns |
 
 ```yaml
 verification: sha256          # global
@@ -450,8 +453,9 @@ deleted: a mismatch rolls the batch back and stops the run. Purge copies nothing
 
 - A **file path** in `output` logs every entry to the file, in `format`. A run with `--progress`
   also tees the file's warnings and errors, as `level` keeps them, to **stderr**, one text line
-  each, and the live events whatever the level: a replication hold, the replica recovering, a stop ending a hold,
-  the gate passing again, a sentinel pause and its end, recovery replaying. `file_only: true` turns that tee off. Without `--progress` nothing is
+  each, and the live events whatever the level: a replication hold, the replica recovering, a stop
+  ending a hold, the gate passing again or re-judging after a runtime change, a sentinel or
+  control-socket pause and its end, accepted runtime-control changes, and recovery replaying. `file_only: true` turns that tee off. Without `--progress` nothing is
   teed, so a cron run prints only a failure
   ([Output and exit codes](README_OPERATIONS.md#output-and-exit-codes)).
 - `stdout` or `stderr` makes the log that stream, in `format`. Text has no colour codes; JSON is
