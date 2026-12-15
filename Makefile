@@ -258,10 +258,9 @@ e2e:
 	@$(MAKE) e2e-setup
 	@$(MAKE) e2e-tests-must-run-after-setup
 
-# The bare test run. Named for its precondition because the precondition is the
-# whole problem: source Sakila is drained by any integration run, so running
-# this against a stale estate archives from an empty database and reports a
-# meaningless pass. Refuses unless `make e2e-setup` seeded the estate.
+# The bare test run. Named for its precondition: it refuses unless `make e2e-setup`
+# seeded the estate, so a run starts from rebuilt containers and inherits no
+# MySQL-level state. Each test reloads Sakila itself (tests/scripts/require-e2e-seed.sh).
 .PHONY: e2e-tests-must-run-after-setup
 e2e-tests-must-run-after-setup:
 	@bash tests/scripts/require-e2e-seed.sh
