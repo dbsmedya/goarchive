@@ -35,6 +35,12 @@ The workflow builds Linux images for amd64 and arm64.
   A push to `dev/goarchive-3.1` starts no Docker run.
 - A pushed `v*` tag publishes the [release image](#docker-images).
 
+### Verification workflows
+
+CI pins MySQL Shell 26.10.0 separately from the server images. Since 26.7 each new
+[Shell release](https://dev.mysql.com/doc/relnotes/mysql-shell/26.10/en/) supersedes the
+previous one for supported servers. Update `MYSQLSH_DEB` in all verification workflows together.
+
 ### 4. Matrix verify (`matrix-verify.yml`)
 **Triggers:** a pull request into `main` (the dev→main PR), on its head SHA, and each new push to
 that PR, which cancels the earlier run. For an ad hoc run, a push to a `verify/**` branch or
@@ -53,9 +59,9 @@ that PR, which cancels the earlier run. For an ad hoc run, a push to a `verify-g
 `workflow_dispatch`. Never a merge or a tag.
 
 [Gate verify](../../tests/README.md#the-full-matrix-runs-on-github) checks each supported image.
-- **Integration and E2E:** the gate on an estate built from each of `mysql` 8.0.40, 8.4.11 and
-  9.7.1 and `percona/percona-server` 8.0.46-37, 8.4.11-11 and 9.7.1-1, pinned (`GA_ESTATE_IMAGE`),
-  as two jobs per image, up to twelve at once. The two parts are `run-gate.sh --part integration` (estate,
+- **Integration and E2E:** the plain gate runs on the six
+  [pinned MySQL and Percona images](../../tests/README.md#the-full-matrix-runs-on-github)
+  (`GA_ESTATE_IMAGE`), two jobs per image, up to twelve at once. The two parts are `run-gate.sh --part integration` (estate,
   static checks, unit, integration) and `--part e2e` (estate, `e2e`, `e2e-examples`). The e2e job
   installs `netcat-openbsd` and `socat` first: E2E 20 sends the control socket's documented lines
   with `nc -U` and `socat`, and fails when a tool is missing.
