@@ -10,7 +10,7 @@
 #   test_desc       one line, printed when the test starts
 #   config_file     name of a rendered config in tests/configs/
 #   tables          space-separated tables to count, source order
-#   mode            "working" (runs to completion) or "example" (must fail preflight)
+#   mode            "working" (runs to completion) or "example" (validate must fail)
 #   expected_error  mode=example only: substring required in the failure
 #   source_account  mode=example only: "" (root) | recipe | recipe-trigger -- the demo
 #                   runs as ga3e2e_recipe, created before validate with the documented
