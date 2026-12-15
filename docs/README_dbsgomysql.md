@@ -40,7 +40,7 @@ tested against several MySQL releases instead of being rediscovered per check.
 |---|---|
 | `pkg/validations` | Schema, privilege, and metadata facts (tables, columns, primary keys, triggers and the proof that a trigger list is complete, invisible columns, foreign keys, grants), plus the comparison primitives behind destination schema compatibility. Findings are typed values, not formatted strings — GoArchive decides what is fatal. |
 | `pkg/sqlutil` | Identifier quoting and validation. |
-| `pkg/replication` | Replica status facts, read by the [replication gate](README_OPERATIONS.md#replication-gating); the source's GTID mode and executed set, read by the [unfinished-work guard](README_OPERATIONS.md#concurrency-and-locking); and the [Group Replication facts](README_GROUP_REPLICATION.md#what-is-read) preflight reads first: each server's plugin state, group name and transaction size limit, the source's `read_only` settings, and a member source's view of its group. |
+| `pkg/replication` | Replica status facts, read by the [replication gate](README_OPERATIONS.md#replication-gating); the source's GTID mode and executed set, read by the [unfinished-work guard](README_OPERATIONS.md#concurrency-and-locking); and the [Group Replication facts](#group-replication-facts): each side's read-only settings, plugin state, group name, transaction size limit and mode, a member source's view of its group, each new session's consistency, and, for the gate, a group server's view and its members' queues. |
 
 The library also ships a registry of documented MySQL version quirks and records where
 behaviour diverges across the 8.0, 8.4 and 9.7 lines; supported versions are in
@@ -76,15 +76,23 @@ pool and avoids self-deadlocking a single-connection configuration.
 
 ## Group Replication facts
 
-Preflight reads them through the library once, in its first two stages, and returns them in its result,
-so `validate`, `dry-run` and a run share one read ([what is read, and in which order](README_GROUP_REPLICATION.md#what-is-read)):
+GoArchive reads five facts through the library, in three places:
 
-| Fact | Used for |
-|---|---|
-| `ReplicationConfig` | Each side's `read_only`, `super_read_only` and `server_id`: the first statement sent to that server, judged by [`SOURCE_READ_ONLY_CHECK`](README_VALIDATION.md#source_read_only_check) and [`DEST_READ_ONLY_CHECK`](README_VALIDATION.md#dest_read_only_check) |
-| `GroupReplication` | Each side's plugin state, configured group name, `group_replication_transaction_size_limit` and `group_replication_single_primary_mode` (each with whether the server reported it); the mode is judged by [`GROUP_MULTI_PRIMARY_CHECK`](README_VALIDATION.md#group_multi_primary_check) |
-| `GroupConsistency` (the driver-connection form) | On every new source and destination connection, read on the driver connection itself, before the pool hands it out: the plugin's state and the session's own `group_replication_consistency`, so that [the fence](README_VALIDATION.md#group_consistency_check) is set where the plugin is `ACTIVE`. It issues three statements (four without the group name's row), none of which a failover's fence holds |
-| `GroupMembers` | A member source's view: each member's state and role, and which row is the source's own. Needs `SELECT` on `performance_schema.replication_group_members`; read only from a plugin that is `ACTIVE` with a group name |
+- **Preflight** reads the first three once, in its first two stages, and returns them in its result, so
+  `validate`, `dry-run` and a run each decide and print from one read
+  ([what is read, and in which order](README_GROUP_REPLICATION.md#what-is-read)).
+- **Each new source and destination connection** reads the session's consistency, before the pool hands the
+  connection out.
+- **The replication gate** reads a `type: group` server's view and counters at each probe
+  ([Group Replication members](README_GROUP_REPLICATION.md#group-replication-members)).
+
+| Fact | Read | Used for |
+|---|---|---|
+| `ReplicationConfig` | Preflight: the first statement sent to each side | Each side's `read_only`, `super_read_only` and `server_id`, judged by [`SOURCE_READ_ONLY_CHECK`](README_VALIDATION.md#source_read_only_check) and [`DEST_READ_ONLY_CHECK`](README_VALIDATION.md#dest_read_only_check) |
+| `GroupReplication` | Preflight, on each side. Also on each `type: group` server, for [`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replication_type_check) | The plugin's state, the configured group name, `group_replication_transaction_size_limit` and `group_replication_single_primary_mode` (each with whether the server reported it); the mode is judged by [`GROUP_MULTI_PRIMARY_CHECK`](README_VALIDATION.md#group_multi_primary_check) |
+| `GroupMembers` | Preflight, on a source whose plugin is `ACTIVE` with a group name. The gate, on each `type: group` server | The view: each member's state and role, and which row is the queried server's own. Needs `SELECT` on `performance_schema.replication_group_members` |
+| `GroupMemberStats` | The gate, on each `type: group` server | Each member's applier queue and certification queue, judged against the two bounds. Needs `SELECT` on `performance_schema.replication_group_member_stats` |
+| `GroupConsistency` (the driver-connection form) | Every new source and destination connection, on the driver connection itself | The plugin's state and the session's own `group_replication_consistency`, so that [the fence](README_VALIDATION.md#group_consistency_check) is set where the plugin is `ACTIVE`. On a server that returns the group name's row, which every server with an `ACTIVE` plugin does, it issues three statements, and a failover's fence holds none of them. On any other server it issues a fourth, of `information_schema.PLUGINS` |
 
 The transaction size limit came with dbsgomysql v1.5.0, whose upgrade notes apply to any code that builds the library's
 `GroupReplication` value: an unkeyed literal no longer compiles, a comparison of the whole value
@@ -99,8 +107,12 @@ upgrade notes (a comparison of the whole value with one that leaves the mode emp
 `ACTIVE`, and the mode read joins an allow-list of the library's statements) changed one test, the one that pins each
 side's first statements, which now keeps the rule (the configuration read first, the group facts before any table)
 and not the library's order. GoArchive's copy of the library's Group Replication test helpers
-(`internal/testestate`, for the multi-primary and failover tests) and of its estate files
-(`tests/envmatrix/group/`) are from v1.6.0.
+(`internal/testestate`, for the multi-primary and failover tests) is from v1.6.0. Its copy of the library's estate
+files (`tests/envmatrix/group/`) is from v1.4.0: the files are the same in each later release up to the pin.
+
+v1.7.0 changed none of the library's packages. It raised the library's Go floor to 1.25 and its requirement on
+`go-sql-driver/mysql`, and GoArchive's own driver pin moved with it. GoArchive turns on none of the driver's
+new options.
 
 ## Versioning
 
