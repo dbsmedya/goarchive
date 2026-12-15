@@ -46,11 +46,10 @@ no tests run on a tag. **Agents never create tags or releases; the operator does
 
 ### Release lines
 
-- **2.x is fixes only** (branch `release/2.2`, checkout `../goarchive-v2`, which this checkout never
-  modifies): no features, refactors, tracking-schema changes or config breaks. Features go to 3.1.
-  Placement is decided in the roadmaps,
-  `../goarchive/.ayder/roadmaps/roadmap_v2.x-community.md` and `roadmap_v3.md` (numbered design
-  decisions in its §2; cite them rather than restating them).
+- **2.x is no longer supported** (operator, 2026-12-05): no 2.x checks, ports or releases. Its branch
+  `release/2.2` and checkout `../goarchive-v2` stay as they are, and this checkout never modifies them.
+  The numbered design decisions are in `../goarchive/.ayder/roadmaps/roadmap_v3.md` §2; cite them
+  rather than restating them.
 - **Port the test, not the patch.** A fix lands as a `test` commit, then a `fix` commit, never
   squashed. Moving a fix between lines cherry-picks the test and re-implements the fix. Never
   merge between lines.
