@@ -63,7 +63,8 @@ jobs:
       - name: Verify release build metadata
         shell: bash
         run: |
-          revision=$(git rev-parse "${GITHUB_REF}^{commit}")
+          revision=$(git rev-parse --verify "${GITHUB_REF}^{commit}")
+          shopt -s nullglob
           binaries=("$RUNNER_TEMP"/dist/*)
           if [[ ${#binaries[@]} != 5 ]]; then
             echo "Expected five release binaries, found ${#binaries[@]}" >&2
@@ -71,6 +72,8 @@ jobs:
           fi
           for binary in "${binaries[@]}"; do
             echo "Checking $binary against $revision"
+            # For the log only: what the binary records. The next command is the judgement.
+            go version -m "$binary" | grep 'vcs\.' || true
             go version -m -json "$binary" | jq -se --arg revision "$revision" '
               length == 1 and (.[0].Settings | from_entries |
                 .["vcs.revision"] == $revision and .["vcs.modified"] == "false")
@@ -93,6 +96,7 @@ jobs:
           # marked "Latest" on GitHub.
           prerelease: ${{ contains(steps.get_version.outputs.VERSION, '-') }}
           files: ${{ runner.temp }}/dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
