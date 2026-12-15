@@ -152,13 +152,15 @@ Linux jobs, the matrix rows), the tests that skip there by design. A SKIP on tha
 is expected; a SKIP of any other test, or of a listed test in an environment that does not list it,
 is a finding and is reported by name with its reason.
 
-The full environment matrix and the gate on every supported image run on GitHub, not here
-(`tests/README.md` → *The full matrix runs on GitHub*, which says when each runs). They start by
-themselves on the dev→main pull request, and the coordinating agent reads their summary tables on
-that PR, holding the skips they count against `tests/README.md` → *Expected skips* (*GitHub Linux*
-and *GitHub matrix rows*). The coordinating agent, not the gate agent, pushes `verify/<sha7>` or `verify-gate/<sha7>`
-only for an ad hoc run the operator asks for. The same section says when a gate runs at all; a gate
-agent is given a SHA only when a change's local checks call for a full gate
+*Matrix verify* and *Gate verify* start on the dev→main pull request. The release coordinator
+starts *Percona verify* by hand on each major release commit (x.y.0) and each of its release
+candidates. Patch releases do not need it. See `tests/README.md` → *The full matrix runs on
+GitHub* for the jobs and triggers.
+
+The coordinating agent reads the summary tables and checks the skips against *GitHub Linux*
+and *GitHub matrix rows* in `tests/README.md` → *Expected skips*. Only the coordinating agent
+pushes `verify/<sha7>`, `verify-gate/<sha7>` or `verify-percona/<sha7>`, at the operator's request.
+A gate agent is given a SHA only when a change's local checks call for a full gate
 (`tests/README.md` → *Which checks a change needs*) or the operator asks for one.
 
 ## Measured baselines
