@@ -103,9 +103,11 @@ run before the review is spent on a commit that does not ship.
 and CI on its pull request into `dev/goarchive-3.1`. A change's own branch runs only what the table
 below gives it. *Gate verify* and *Matrix verify* run for a prerelease only when one of its changes
 touches a statement GoArchive sends, a server variable it reads, the dbsgomysql pin or the estate;
-they run in full for the last beta or the release candidate and on the dev→main PR. A green gate
-or estate run stands across a later change to documents only. When a prerelease needs both
-workflows, [dispatch them on its merge commit](#the-full-matrix-runs-on-github).
+they run in full for the last beta or the release candidate and on the dev→main PR.
+A major release's (x.y.0) dev→main PR also runs *Percona verify*, by hand on its head SHA;
+prereleases and patch releases do not need it. A green gate or estate
+run stands across a later change to documents only. For dispatch instructions see
+[The full matrix runs on GitHub](#the-full-matrix-runs-on-github).
 
 **The change decides the checks.** A change needs every row that its diff from `dev/goarchive-3.1`
 touches, on its final commit; a mixed change needs the union:
@@ -115,7 +117,7 @@ touches, on its final commit; a mixed change needs the union:
 | Documentation only | `docs/`, `*.md`, comments | `make check` (its harness checks the links and the version sites) |
 | Static-check configuration | `.golangci.yml` | `make check` |
 | Tests only | `*_test.go` | `make check`, and the changed packages' tests under `-tags=integration` on the estate |
-| Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, the `Makefile`'s test targets | `make check`; a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. The matrix and gate runs are the dev→main PR's (*The full matrix runs on GitHub*) |
+| Test tooling | `tests/scripts/`, `tests/harness/`, `tests/envmatrix/`, `.github/workflows/ci.yml`, `matrix-verify.yml`, `gate-verify.yml`, `percona-verify.yml`, the `Makefile`'s test targets | `make check`. Also run a full local gate (`gate-agent`) when `tests/scripts/run-gate.sh` or a command it runs changed. See [The full matrix runs on GitHub](#the-full-matrix-runs-on-github) for the PR and release runs. |
 | The estate and E2E | `tests/compose.yml`, `tests/compose.group.yml`, `tests/dot.env`, `tests/dot.env.group`, `tests/docker_files/`, `tests/e2e/`, `tests/configs/`, `tests/fixtures/`, `tests/sakila-db/` | `make check`, and the changed packages' tests under `-tags=integration` on the estate; a full local gate when `run-gate.sh` or a command it runs changed. The E2E runs are the dev→main PR's *Gate verify* |
 | Product code | `internal/`, `cmd/` outside `*_test.go`, `go.mod`, `go.sum` (dependencies and the toolchain line) | `make check`, and the tests of the changed behaviour, by name, under `-tags=integration` on the estate where they need a server. The whole packages and the E2E run in the prerelease's one gate; the dev→main PR's *Matrix verify* and *Gate verify* runs cover the full matrix and the gate on every image |
 | Build and packaging | the `Makefile`'s build and release targets, `Dockerfile`, `.dockerignore`, `.github/workflows/release.yml`, `docker.yml` | `make check`. The dev→main PR's CI, Docker, *Gate verify* and *Matrix verify* runs, and the release procedure's artifact checks |
@@ -858,36 +860,47 @@ image through the *Gate verify* workflow (`.github/workflows/gate-verify.yml`). 
 themselves on a pull request into `main` (the dev→main PR), on its head SHA; each new push to that
 PR starts a run and cancels the earlier one.
 
-For a prerelease that needs verification, use `workflow_dispatch` on `dev/goarchive-3.1`.
-Supply the merge commit's full 40-character SHA as `sha` to each workflow.
-For an ad hoc run, push a verification branch only at the operator's request.
+Run *Percona verify* (`.github/workflows/percona-verify.yml`) by hand on the dev→main PR of
+each major release (x.y.0, such as 3.1.0 or 3.2.0), on the PR's final head SHA, and keep its
+result with *Gate verify*'s and *Matrix verify*'s: all three green before the merge. It has no
+pull request trigger. Prereleases and patch releases do not need it.
+
+For a prerelease, use `workflow_dispatch` for the required workflows on `dev/goarchive-3.1` with the
+merge commit's full 40-character SHA as `sha`. For *Percona verify* supply the dev→main PR's
+head SHA. Before *Percona verify* reaches `main`, run it by pushing its verification
+branch. Push a verification branch only at the operator's request.
 
 ```bash
 git push origin <sha>:refs/heads/verify/<sha7>          # Matrix verify
 git push origin <sha>:refs/heads/verify-gate/<sha7>     # Gate verify
+git push origin <sha>:refs/heads/verify-percona/<sha7>  # Percona verify
 git push origin --delete verify/<sha7>                  # remove each branch after its run
 git push origin --delete verify-gate/<sha7>
+git push origin --delete verify-percona/<sha7>
 ```
 
-- **MySQL Shell** has one current release for supported server versions since 26.7.
+- **MySQL Shell** has followed a single release series for supported servers since 26.7.
   CI pins Shell 26.10.0 for reproducibility. Advance `MYSQLSH_DEB` in all verification
   workflows together when adopting the next calendar release. Server pins move independently.
-- **Jobs:** *Matrix verify* runs one job per `rows.tsv` row with one pair (`MX_PAIRS=1`), at most
-  14 at once, a target job and a summary: the rows plus two. *Gate verify* runs the gate on an
-  estate built from each of `mysql` 8.0.40, 8.4.11 and 9.7.1 and `percona/percona-server`
-  8.0.46-37, 8.4.11-11 and 9.7.1-1, pinned for reproducibility (`GA_ESTATE_IMAGE` in
-  `compose.yml`), as two jobs per image that start together, its integration part and its e2e
-  part (`run-gate.sh --part`, above), and a target and a summary job: 14 jobs. It also runs the gate on the
-  group estate (`TOPOLOGY=group`, GRG-1): the same two parts on `mysql` 8.0.40, 8.4.11 and 9.7.1, one image per
-  series, six more jobs (20 in all). The matrix's `group_replication_source` row stays.
-- **Results:** each run page's summary is one table of every verdict (`envmatrix/gh-summary.sh`),
-  headed *Matrix verify* or *Gate verify* and the SHA. It is red when any job did not succeed,
-  when any row is not OK or is missing, when any gate is missing or lacks the evidence `make gate`
-  records for its SHA (above: `complete`, a clean tree, both exits 0), and when a run holds the
-  other workflow's jobs. A Gate verify image counts as a gate only when both its parts carry that
-  evidence, each naming its own part; an image with one part fails the run. The three group images are counted
-  apart (`gate-group-<part>-<n>`), on the same evidence, and the run is red when one lacks a part. Every job's
-  evidence directory is an artifact.
+- **Jobs** depend on the workflow.
+  - *Matrix verify* runs one job per `rows.tsv` row with one pair (`MX_PAIRS=1`), at most
+    14 at once, plus a target and a summary job. The `group_replication_source` row
+    [selects guard and lock tests](envmatrix/group/README.md).
+  - *Gate verify* pins the plain estate (`GA_ESTATE_IMAGE`) to `mysql` 8.0.40, 8.4.11
+    and 9.7.1 and `percona/percona-server` 8.0.46-37, 8.4.11-11 and 9.7.1-1.
+    Each image runs integration and E2E as two jobs that start together
+    (`run-gate.sh --part`). The three MySQL images also run both parts on the group
+    estate (`TOPOLOGY=group`). With the target and summary that makes **20 jobs**.
+  - *Percona verify* runs both parts on the group estate using the same three Percona
+    pins as the plain gate. Update the pins together. Three integration jobs, three
+    E2E jobs, the target and the summary make **eight jobs**.
+- **Results** appear on the run page under *Matrix verify*, *Gate verify* or *Percona verify*
+  and the SHA. `envmatrix/gh-summary.sh` reports every verdict in one table. A failed job,
+  a missing or failed row, a missing or incomplete gate or an unexpected row or gate turns it red.
+  Each image needs both parts certified for that SHA, each naming its own part and recording
+  a clean tree, `PASS`, both exits 0, `complete` and `summary.txt`. Group gates count separately
+  (`gate-group-<part>-<n>`). *Percona verify* requires three group gates, zero plain gates and
+  zero rows. Each row and gate part uploads its evidence as an artifact.
   Compare [measured counts](AGENTS.md#measured-baselines) on the same platform.
   GitHub adds three skips compared with a local run with `socat`.
   `TestSetupGracefulShutdown_TwoPhase` and `TestStopPhases` skip themselves where
@@ -899,8 +912,9 @@ git push origin --delete verify-gate/<sha7>
   | Run | When | Started by |
   |---|---|---|
   | *Matrix verify* and *Gate verify* | A pull request into `main`, the dev→main PR: when it opens, is reopened or is marked ready, and on each new push to it | GitHub |
-  | `workflow_dispatch` | On the prerelease merge commit when [the change or release stage requires it](#which-checks-a-change-needs) | Release coordinator |
-  | `verify/<sha7>`, `verify-gate/<sha7>` | An ad hoc run, on the operator's request, for the SHA the operator names | the coordinating agent |
+  | *Matrix verify* and *Gate verify* by `workflow_dispatch` | On the prerelease merge commit when [the change or release stage requires it](#which-checks-a-change-needs) | Release coordinator |
+  | *Percona verify* by hand | The dev→main PR of each major release (x.y.0), on its final head SHA, by `workflow_dispatch` (by the verification branch until the workflow is on `main`); tracked with *Gate verify* and *Matrix verify* before the merge | Release coordinator |
+  | `verify/<sha7>`, `verify-gate/<sha7>`, `verify-percona/<sha7>` | At the operator's request for the specified SHA | Coordinating agent |
 
   The repository is public: a push publishes its commits, and deleting the branch does not
   unpublish them. A red run goes to the operator with its summary table and is never re-run to get

@@ -83,12 +83,24 @@ that PR, which cancels the earlier run. For an ad hoc run, a push to a `verify-g
   when the run holds a matrix row.
 
 
-**Concurrency.** The runs of a pull request form one group by its number, so each new push cancels
-the earlier run of the same workflow. A push or a dispatch forms one group by its SHA, so a newer
-run on the same SHA cancels the older one. Matrix verify and Gate verify have separate groups, so
-their runs on one SHA do not cancel each other. `verify/**` matches only names under `verify/`, and
-`verify-gate/…` is not under it, so each push starts one workflow. A push runs the workflow file of
-the pushed commit, so a commit that predates a workflow starts no run of it.
+### 6. Percona verify (`percona-verify.yml`)
+
+Run it by hand on the pull request into `main` of each major release (x.y.0), on its
+head SHA, beside *Gate verify* and *Matrix verify*. Prereleases and patch releases do
+not need it. Use `workflow_dispatch` with the full commit SHA or, until the workflow
+reaches `main`, push `verify-percona/<sha7>`. Pull requests do not trigger it.
+
+The target job selects the SHA. The two group jobs from *Gate verify* run on the
+[three Percona images pinned for the plain gate](../../tests/README.md#the-full-matrix-runs-on-github).
+Keep both workflows' Percona pins in sync. Each part runs up to three jobs at once,
+with 90 minutes per job and the same evidence and failure diagnostics as *Gate verify*.
+The eighth job publishes `summary-percona`. It requires successful jobs and both parts
+of all three group gates (`gh-summary.sh … 0 0 3`). Plain gates and matrix rows fail the run.
+
+**Concurrency** is separate for each workflow. A new push to a pull request cancels the
+earlier run of that workflow for the PR. Pushes to verification branches and dispatches
+are grouped by target SHA. The branch filters `verify/**`, `verify-gate/**` and
+`verify-percona/**` are disjoint. A push uses the workflow file at the pushed commit.
 
 ## How to Release a New Version
 

@@ -69,7 +69,7 @@ func replaceIn(t *testing.T, path, old, new string) {
 }
 
 // TestGHSummaryFailsClosed (beta.1 PR 4, Codex R1 and R2; beta.2 RVG-1a+b, Sonnet F1, F2 and F5):
-// the summary is a Matrix verify or Gate verify run's certificate, so it accepts a gate only on
+// the summary certifies each verification workflow, so it accepts a gate only on
 // the evidence tests/AGENTS.md requires (one run record for the target SHA, clean, PASS, both
 // exits 0, its completion marker for the same run and SHA, and its summary), it accepts the run
 // only when every job it depends on succeeded, whatever the artifacts say, and only when the
@@ -198,6 +198,7 @@ func TestGHSummaryFailsClosed(t *testing.T) {
 		{name: "a rows count that is not a number", args: []string{"0+2", "6"}, needs: ok, want: 2, says: []string{"usage: gh-summary.sh"}},
 		{name: "a gate count that is not a number", args: []string{"2", "six"}, needs: ok, want: 2, says: []string{"usage: gh-summary.sh"}},
 		{name: "a summary that wants nothing", args: []string{"0", "0"}, needs: ok, want: 2, says: []string{"verifies nothing"}},
+		{name: "all three counts zero", args: []string{"0", "0", "0"}, needs: ok, want: 2, says: []string{"verifies nothing"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -258,16 +259,26 @@ func TestGHSummaryGroupGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	needs := []string{"target=success", "integration=success", "e2e=success", "integration-group=success", "e2e-group=success"}
+	percona := []string{"target=success", "integration-group=success", "e2e-group=success"}
 	for _, tc := range []struct {
-		name  string
-		mut   func(t *testing.T, dir string)
-		args  []string // rows, gates, group gates; nil means 0 6 3
-		needs []string
-		want  int
-		says  []string
+		name      string
+		groupOnly bool
+		mut       func(t *testing.T, dir string)
+		args      []string // rows, gates, group gates; nil means 0 6 3
+		needs     []string
+		want      int
+		says      []string
 	}{
+		{name: "Percona verify certifies three group gates", groupOnly: true, needs: percona,
+			says: []string{"## Percona verify: `0123456789ab`", "Gates: 0 (want 0). Matrix rows: 0 (want 0).", "Group gates: 3 (want 3)."}},
+		{name: "Percona verify missing a part", groupOnly: true, needs: percona, want: 1,
+			mut:  func(t *testing.T, dir string) { _ = os.RemoveAll(filepath.Join(dir, "gate-group-e2e-1")) },
+			says: []string{"| gate-group-1 e2e | MISSING |", "Group gates: 2 (want 3)."}},
+		{name: "Percona verify rejects a plain gate", groupOnly: true, needs: percona, want: 1,
+			mut:  func(t *testing.T, dir string) { summaryGate(t, dir, 0) },
+			says: []string{"| gate-0 integration | NOT CERTIFIED: unexpected image |", "Group gates: 3 (want 3)."}},
 		{name: "every plain and group gate certified", needs: needs,
-			says: []string{"Gates: 6 (want 6).", "Group gates: 3 (want 3).", "Matrix rows: 0 (want 0).",
+			says: []string{"## Gate verify: `0123456789ab`", "Gates: 6 (want 6).", "Group gates: 3 (want 3).", "Matrix rows: 0 (want 0).",
 				"| gate-group-0 integration | PASS | PASS=1239 FAIL=0 SKIP=5 | 8.4.11 |", "| gate-group-2 e2e | PASS | E2E 13/0, examples 6/0 | 8.4.11 |"}},
 		{name: "a group image without its e2e part", needs: needs, want: 1,
 			mut:  func(t *testing.T, dir string) { _ = os.RemoveAll(filepath.Join(dir, "gate-group-e2e-1")) },
@@ -311,8 +322,10 @@ func TestGHSummaryGroupGates(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for n := 0; n < 6; n++ {
-				summaryGate(t, dir, n)
+			if !tc.groupOnly {
+				for n := 0; n < 6; n++ {
+					summaryGate(t, dir, n)
+				}
 			}
 			for n := 0; n < 3; n++ {
 				summaryGroupGate(t, dir, n)
@@ -321,7 +334,9 @@ func TestGHSummaryGroupGates(t *testing.T) {
 				tc.mut(t, dir)
 			}
 			args := tc.args
-			if args == nil {
+			if tc.groupOnly {
+				args = []string{"0", "0", "3"}
+			} else if args == nil {
 				args = []string{"0", "6", "3"}
 			}
 			out, err := exec.Command("bash", append(append([]string{script, dir, summarySHA}, args...), tc.needs...)...).CombinedOutput()
