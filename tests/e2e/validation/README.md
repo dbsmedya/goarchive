@@ -1,15 +1,15 @@
 # validation — configs that must be REJECTED
 
-These are the only tests in the suite that **expect failure**. Each config is
-deliberately invalid; the test passes when `validate` exits non-zero *and* names
-the documented error category. A config here that started passing preflight would
-be a product regression, and the test says so.
+These demos pass when `validate` exits non-zero and names the expected error
+category and any required detail. Test 12 fails while connecting, before
+preflight. The other five fail during preflight.
 
-They run separately from the working suite — `make e2e-examples`, or
-`run-tests.sh --sakila-examples` — because they assert on preflight and never
-touch data.
+From the repository root, run `make e2e-examples` if `make e2e-setup` has
+already seeded the estate. To start fresh, use
+`bash tests/scripts/run-tests.sh --setup --sakila-examples`. This removes
+the test estate's data volumes, seeds the databases and runs the demos.
 
-| Test | Error category | What is wrong with the config |
+| Test | Error category | Why `validate` refuses the job |
 |---|---|---|
 | 02 | `FK_COVERAGE_CHECK` | archives `film` while `inventory`, `film_actor` and `film_category` still reference it, so the delete would violate their foreign keys |
 | 10 | `TABLE_EXISTENCE_CHECK` | `root_table` is the view `customer_list`; only base tables can be archived — the **non-base-table policy** |
@@ -17,9 +17,6 @@ touch data.
 | 12 | `SRC_DEST_IDENTITY_CHECK` | `source` and `destination` are the same server and schema (`127.0.0.1:3305/sakila`); refused at connection time, before preflight — an archive into itself would delete the only copy (issue #13); the root `payment` carries an INSERT trigger, so a binary that checked identity after preflight would be refused by the destination trigger check instead — the demo therefore also pins that the guard runs before preflight |
 | 18 | `DELETE_TRIGGER_VISIBILITY_CHECK`, naming `film(unconfirmed)` | nothing in the config: it is Test01's `film` tree, run as `ga3e2e_recipe`, which holds the documented source recipe less `TRIGGER`, so it cannot see `film`'s DELETE trigger and cannot prove there is none; `--force-triggers`, passed as usual, does not apply |
 | 19 | `DELETE_TRIGGER_CHECK`, naming `film(del_film)` | the same tree as an account holding `TRIGGER` too, validated **without** `--force-triggers`: Sakila's `del_film` fires on every deleted film, and without the operator's acceptance the job is refused |
-
-Test 01 was a demo in 2.x (`COMPOSITE_PK_CHECK`). 3.0 archives composite keys, so it
-is a working archive now (`../archive/01-film-tree.test.sh`).
 
 `mode="example"` selects this arm of the engine. `expected_error` is a **substring** of
 the failure output. Three more declarations, accepted only here and covered by the suite's
