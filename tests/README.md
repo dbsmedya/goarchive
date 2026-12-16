@@ -861,7 +861,7 @@ themselves on a pull request into `main` (the dev→main PR), on its head SHA; e
 PR starts a run and cancels the earlier one.
 
 Run *Percona verify* (`.github/workflows/percona-verify.yml`) by hand on the dev→main PR of
-each major release (x.y.0, such as 3.1.0 or 3.2.0), on the PR's final head SHA, and keep its
+each major release (`x.y.0`), on the PR's final head SHA, and keep its
 result with *Gate verify*'s and *Matrix verify*'s: all three green before the merge. It has no
 pull request trigger. Prereleases and patch releases do not need it.
 

@@ -331,8 +331,8 @@ How to run every test layer: [tests/README.md](tests/README.md).
 
 ## Project Status
 
-- **Version**: `3.1.0-RC.1` (**prerelease**)
-- **Stable release**: `3.0.0` — the current production line.
+- **Version**: `3.1.0` (**stable**)
+- **Stable release**: `3.1.0` — the current production line.
 - **2.x**: no longer supported; upgrade to 3.x.
 - **Recommended for**: archival of cold MySQL data
 
