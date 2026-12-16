@@ -26,29 +26,30 @@ GoArchive takes a declared parent-child relation tree, discovers every dependent
 
 ## GoArchive vs pt-archiver
 
-[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html) is the mature, widely-adopted standard for MySQL archiving. The table below is the comparison — weigh it before choosing.
+[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html) is a well-known tool for archiving MySQL tables, one table per run. GoArchive archives a parent table together with its child tables.
 
 | | GoArchive | pt-archiver |
 |---|---|---|
-| Parent-child-aware multi-table archiving | ✅ Archives a root and its full child subgraph in dependency order | Requires custom orchestration / plugins |
-| Dependency ordering | automatic, from the declared relation tree | manual, via plugin |
-| Verify copy before delete | ✅ SHA256 (default) or count | ❌ |
-| Inspect INSERT conversion / truncation warnings before source deletion | ✅ [checked after every application-data INSERT](docs/README_OPERATIONS.md#insert-diagnostics-and-subdivision) | No built-in check in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
-| Crash recovery / resume | ✅ a per-root log; interrupted roots are finished at the next start | ❌ |
-| Protection against overlapping runs | ✅ a job lock on the destination and a `GET_LOCK` on every tree table on the source, checked before every commit, and a guard that refuses a run over a stopped job's unfinished work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking)) | `--pid` file on one host only; no server-side lock and no record of an interrupted run in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
-| Change settings during a run | ✅ over a private Unix socket: pause, stop, and change batch sizes (up to their starting values), sleeps, the asynchronous replica lag tolerance and the two Group Replication queue bounds (by their step rule) ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control)) | Options are read once at start; a `--sentinel` file (`--stop`) or a signal ends the run, in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
-| Foreign key coverage check | ✅ blocks uncovered FKs | ❌ |
-| File / CSV output, `LOAD DATA INFILE` | ❌ | ✅ |
-| MyISAM sources / MySQL 5.x (EOL) | Unsupported; no support planned | ✅ |
-| Batched write mechanisms | Parameterized multi-row INSERT / chunked `DELETE … WHERE (key) IN (...)` | `LOAD DATA LOCAL INFILE` / range DELETE |
-| PXC flow control | ❌ | ✅ |
-| Group Replication monitoring | ✅ the replication gate holds the job while a member in a listed server's view is not `ONLINE` or its applier or certifier queue is over its bound ([Group Replication members](docs/README_GROUP_REPLICATION.md#group-replication-members)) | No Group Replication check in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver); `--check-replica-lag` reads an asynchronous replica's lag |
-| Group Replication failover | ✅ every source and destination connection to a member waits for a newly elected primary to apply its backlog before reading (`BEFORE_ON_PRIMARY_FAILOVER`); an archive or purge on a read-only source is refused before anything moves; a job on an `ONLINE` member is bound to the group, so a rerun on the new primary needs no re-bind; a multi-primary group is refused unless `--allow-multi-primary` accepts it ([Group Replication](docs/README_GROUP_REPLICATION.md)) | No `group_replication_consistency`, `read_only` or group-identity handling in reviewed [v3.7.2 source](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver) |
-| Extensibility | ❌ | ✅ 9 plugin hooks |
+| Parent and child tables in one job | **Yes**: parents are copied first, children are deleted first | **No**: needs a plugin or your own scripts |
+| Foreign key check before the run | **Yes**: refuses to start if [a foreign key is not covered](docs/README_VALIDATION.md#fk_coverage_check) | **No** |
+| Verify the copy before deleting | **Yes**: SHA256 (default) or row count | **No** |
+| Check for truncated or converted values before deleting | **Yes**: [after every INSERT of your data](docs/README_OPERATIONS.md#insert-diagnostics-and-subdivision) | **No** |
+| Recovery after an interrupted run | **Yes**: the next start finishes the interrupted rows | **No**: keeps no record of the run |
+| Protection against overlapping runs | **Yes**: [locks on the MySQL servers](docs/README_OPERATIONS.md#concurrency-and-locking), from any host | **Partly**: `--pid` file, on one host |
+| Change settings during a run | **Yes**: batch sizes, sleeps and replication limits, [over a private Unix socket](docs/README_RUNTIME_CONTROL.md#runtime-control) | **No**: options are read once at start |
+| Wait for lagging replicas | **Yes** | **Yes**: `--check-replica-lag` |
+| Group Replication | **Yes**: [checks the members and handles a failover](docs/README_GROUP_REPLICATION.md) | **No** |
+| PXC flow control | **No** | **Yes**: `--max-flow-ctl` |
+| File or CSV output | **No**, not planned (see below) | **Yes**: `--file` |
+| `LOAD DATA` | **No**, not planned (see below) | **Yes**: `--bulk-insert` |
+| MyISAM tables, MySQL 5.x (EOL) | **No**, not planned | **Yes** |
+| Plugins | **No** | **Yes**: 9 hooks |
 
-This comparison covers the reviewed pt-archiver v3.7.2 source linked above. GoArchive's
-[verification policy](docs/README_CONFIGURATION.md#verification) defines the narrow
-conversion-warning override. Like pt-archiver, every GoArchive run starts at the beginning of its `where` range, so a row that becomes eligible later is found by the next run. While GoArchive handles a root, the rows of its tree must not change ([the run contract](docs/README_LIMITATIONS.md#no-ddl-and-no-concurrent-writes-during-a-run-contract)).
+The pt-archiver column describes [v3.7.2](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver).
+
+**Why no file output or `LOAD DATA`?** GoArchive deletes source rows only after their copy is committed in InnoDB on the destination. A file cannot be part of that transaction, and `LOAD DATA LOCAL` turns bad values into warnings and continues. If you need a file, export it from the destination with `mysqldump` after the archive job is complete.
+
+GoArchive's [verification policy](docs/README_CONFIGURATION.md#verification) defines the narrow conversion-warning override. Like pt-archiver, every GoArchive run starts at the beginning of its `where` range, so a row that becomes eligible later is found by the next run. While GoArchive handles a root, the rows of its tree must not change ([the run contract](docs/README_LIMITATIONS.md#no-ddl-and-no-concurrent-writes-during-a-run-contract)).
 
 ## Is GoArchive right for your schema?
 
@@ -64,7 +65,7 @@ Archiving is a custom-coded headache that developers end up building from scratc
 
 We got tired of reinventing the wheel and worrying about data integrity every time a table got too big. So we built GoArchive.
 
-While legendary tools like pt-archiver are excellent for offloading single tables, they often fall short in complex ecosystems because they lack an inherent awareness of deep foreign key hierarchies. If you’ve ever looked at the MySQL Sakila sample database, you know that real-world relationships are rarely linear.
+While well-known tools like pt-archiver work well for offloading single tables, they often fall short in complex ecosystems because they lack an inherent awareness of deep foreign key hierarchies. If you’ve ever looked at the MySQL Sakila sample database, you know that real-world relationships are rarely linear.
 
 <img src="tests/sakila-EE.png" width="50%" alt="Sakila sample database ERD showing nested foreign key relationships between customer, rental, payment, film, and inventory tables">
 
@@ -346,9 +347,8 @@ How to run every test layer: [tests/README.md](tests/README.md).
 
 ## Related tools
 
-- **[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html)** — the mature
-  single-table archiver whose one structural limit GoArchive exists to cover. See
-  [the comparison above](#goarchive-vs-pt-archiver).
+- **[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html)** — a well-known
+  single-table archiver. See [the comparison above](#goarchive-vs-pt-archiver).
 - **MySQL native partitioning** — if the table is partitioned by date, exchanging a whole
   partition beats any row-by-row tool:
 
