@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/dbsmedya/goarchive/v3/internal/database"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
@@ -13,6 +14,7 @@ import (
 var validateOpts struct {
 	job, verification string
 	forceTriggers     bool
+	allowMultiPrimary bool
 }
 
 var validateCmd = &cobra.Command{
@@ -40,6 +42,7 @@ func init() {
 	validateCmd.Flags().StringVarP(&validateOpts.job, "job", "j", "", "Validate only this job (default: validate all jobs)")
 	registerVerificationFlag(validateCmd, &validateOpts.verification)
 	registerForceTriggersFlag(validateCmd, &validateOpts.forceTriggers)
+	registerAllowMultiPrimaryFlag(validateCmd, &validateOpts.allowMultiPrimary)
 	rootCmd.AddCommand(validateCmd)
 }
 
@@ -59,19 +62,21 @@ func runValidate(c *cobra.Command, _ []string) error {
 	if err := checkVerificationFlag(o.verification); err != nil {
 		return usage(err)
 	}
+	// Read before anything connects, for the diagnostic of MySQL error 3024 (MXE-1).
+	times := executionTimesOf(doc)
 	ctx := context.Background()
 	mgr, err := connect(ctx, doc)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 	defer func() { _ = mgr.Close() }()
 	src, err := database.ReadServerIdentity(ctx, mgr.Source)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 	dst, err := database.ReadServerIdentity(ctx, mgr.Destination)
 	if err != nil {
-		return err
+		return withExecutionTimes(err, times)
 	}
 
 	out := c.OutOrStdout()
@@ -79,6 +84,10 @@ func runValidate(c *cobra.Command, _ []string) error {
 	for i, name := range names {
 		spec := doc.Jobs[name]
 		_, _ = fmt.Fprintf(out, "[%d/%d] Job: %s (%s)\n", i+1, len(names), name, spec.Type)
+		if !printControlLine(out, doc, spec, name) {
+			failed = append(failed, name)
+			continue
+		}
 		verification, err := verificationFor(o.verification, doc, spec)
 		if err != nil {
 			return err
@@ -87,24 +96,27 @@ func runValidate(c *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		// The R45 banners, as a run would print them (spec §3.4a; Codex MR R2).
-		emitBanners(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, false, o.forceTriggers))
+		// The start entry into a file log (FLD-0 spec §3.3), then the R45 banners, as a run would
+		// print them (spec §3.4a; Codex MR R2). A job refused at its control line opens no log
+		// above and gets no entry.
+		emitStart(log, c.ErrOrStderr(), banners(doc, spec.Type, verification, false, o.forceTriggers), "Validate starting", spec.Type, false, false)
 		res, err := preflight.Run(ctx, preflight.Config{
-			Source: mgr.Source, SourceDatabase: src.Schema,
+			Source: mgr.Source, SourceDatabase: src.Schema, SourceServerUUID: src.ServerUUID,
 			Destination: mgr.Destination, DestinationDatabase: dst.Schema,
 			JobSchema: doc.Shared.Destination.EffectiveJobSchema(),
-			Spec:      spec, Verification: verification, ForceTriggers: o.forceTriggers, Logger: log,
-			Processing: spec.EffectiveProcessing(doc.Shared.Processing),
-			Banner:     func(b string) { emitBanners(log, c.ErrOrStderr(), []string{b}) },
+			Spec:      spec, Verification: verification, ForceTriggers: o.forceTriggers, AllowMultiPrimary: o.allowMultiPrimary, Logger: log,
+			Processing:  spec.EffectiveProcessing(doc.Shared.Processing),
+			Replication: doc.Shared.Replication, ReplicaPools: mgr.Replicas,
+			Banner: func(b string) { emitBanners(log, c.ErrOrStderr(), []string{b}) },
 		})
 		syncLogger(log)
 		if err != nil {
-			_, _ = fmt.Fprintf(out, "   FAILED: %v\n\n", err)
+			printFailure(out, withExecutionTimes(err, times))
 			failed = append(failed, name)
 			continue
 		}
 		_, _ = fmt.Fprintf(out, "   PASSED\n")
-		printCaps(out, res.Caps)
+		printValidation(out, res, spec.EffectiveProcessing(doc.Shared.Processing))
 		_, _ = fmt.Fprintln(out)
 	}
 	if len(failed) > 0 {
@@ -112,4 +124,23 @@ func runValidate(c *cobra.Command, _ []string) error {
 	}
 	_, _ = fmt.Fprintf(out, "All %d job(s) validated.\n", len(names))
 	return nil
+}
+
+// printControlLine prints a job's control socket under it in validate's report (spec §4.1): the path it
+// would use, or `off`. A job whose path cannot be formed (no default directory for this user, a path
+// over the limit) says why and fails, as a run would refuse to start it; it reports whether the job can.
+func printControlLine(w io.Writer, doc *jobspec.Document, spec *jobspec.Spec, name string) bool {
+	line, err := controlReport(doc, spec, name)
+	_, _ = fmt.Fprintf(w, "   %s\n", line)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "   FAILED: a run of this job would refuse to start: its control socket path cannot be formed\n\n")
+		return false
+	}
+	return true
+}
+
+// printFailure prints the job's failure before validate's aggregate error drops the cause.
+// A named stop includes the statement's own error on the same line.
+func printFailure(out io.Writer, err error) {
+	_, _ = fmt.Fprintf(out, "   FAILED: %s\n\n", failureLine(err))
 }

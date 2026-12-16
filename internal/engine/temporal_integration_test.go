@@ -70,7 +70,7 @@ func TestMySQLInvalidTemporalPayload(t *testing.T) {
 					}
 					cfg := e.config(t, job(t, typ, "\n    root_table: r\n    primary_key: id\n    where: \"1=1\"\n"))
 					cfg.Verification = v
-					cfg.Destination = openServer(t, "TEST_DEST", e.dstSchema, map[string]string{"sql_mode": strictMode})
+					cfg.Destination = openServer(t, "TEST_DEST", e.dstSchema, map[string]string{"sql_mode": withOwnPad(t, e.dst, strictMode)})
 					if mode := texts(t, cfg.Destination, "SELECT @@SESSION.sql_mode"); !strings.Contains(mode[0], "STRICT_TRANS_TABLES") {
 						t.Fatalf("destination sql_mode = %q, want a strict session", mode[0])
 					}
@@ -114,10 +114,14 @@ func TestMySQLInvalidTemporalPayload(t *testing.T) {
 // none the conversion is accepted and counted in Report.Conversions.
 func TestMySQLRawTemporalRoundTrip(t *testing.T) {
 	const rows = "SELECT CONCAT(id, '|', IFNULL(HEX(d), 'N'), '|', IFNULL(CAST(dt AS CHAR), 'N')) FROM r ORDER BY id"
-	for _, mode := range []string{"'ALLOW_INVALID_DATES'", "''"} {
+	// converted is the scenario's, not read from the mode the pool gets, which keeps the destination's own PAD token.
+	for _, sc := range []struct {
+		mode      string
+		converted bool
+	}{{"'ALLOW_INVALID_DATES'", false}, {"''", true}} {
 		for _, typ := range []jobspec.Type{jobspec.Archive, jobspec.CopyOnly} {
 			for _, v := range []jobspec.Verification{jobspec.VerifySHA256, jobspec.VerifyCount, jobspec.VerifyNone} {
-				t.Run(mode+"/"+string(typ)+"/"+string(v), func(t *testing.T) {
+				t.Run(sc.mode+"/"+string(typ)+"/"+string(v), func(t *testing.T) {
 					e := newEnv(t, "traw")
 					e.both(t, "CREATE TABLE r (id BIGINT NOT NULL PRIMARY KEY, d DATE, dt DATETIME(6)) ENGINE=InnoDB")
 					execAll(t, invalidDates(t, e), "INSERT INTO r VALUES "+
@@ -126,10 +130,10 @@ func TestMySQLRawTemporalRoundTrip(t *testing.T) {
 					source := texts(t, e.src, rows)
 					cfg := e.config(t, job(t, typ, "\n    root_table: r\n    primary_key: id\n    where: \"1=1\"\n"))
 					cfg.Verification = v
-					cfg.Destination = openServer(t, "TEST_DEST", e.dstSchema, map[string]string{"sql_mode": mode})
+					cfg.Destination = openServer(t, "TEST_DEST", e.dstSchema, map[string]string{"sql_mode": withOwnPad(t, e.dst, sc.mode)})
 					rep, err := e.run(t, cfg)
 
-					converted := mode == "''"
+					converted := sc.converted
 					if converted && v != jobspec.VerifyNone {
 						de := wantErr[*insertDiagnosticError](t, err)
 						if de.Identifier != "INSERT_DIAGNOSTIC_REJECTED" || de.Table != "r" || de.Count != 2 || len(de.Preview) == 0 || de.Preview[0].Code != 1264 {

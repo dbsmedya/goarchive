@@ -31,7 +31,7 @@ func lastEndRunEntry(t *testing.T, rep *engine.Report, err error, p any) map[str
 	}
 	log = log.WithJob("archive_docs")
 	log.Info("Batch 1: 2 roots of docs (archive)")
-	endRun(log, jobspec.Archive, rep, err, p, false)
+	endRun(log, jobspec.Archive, rep, err, p, false, "")
 	_ = log.Close()
 	data, rerr := os.ReadFile(path)
 	if rerr != nil {
@@ -72,8 +72,8 @@ func TestLogOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := lastLogEntry(t, tc.rep, tc.err)
-			if e["level"] != tc.level || e["msg"] != tc.msg || e["job"] != "archive_docs" || e["job_type"] != "archive" {
-				t.Fatalf("last entry = %v, want level %q, msg %q, job archive_docs, job_type archive", e, tc.level, tc.msg)
+			if e["level"] != tc.level || e["msg"] != tc.msg || e["job"] != "archive_docs" || e["job_type"] != "archive" || e["version"] != Version {
+				t.Fatalf("last entry = %v, want level %q, msg %q, job archive_docs, job_type archive, version %q", e, tc.level, tc.msg, Version)
 			}
 			for k, v := range tc.fields {
 				if e[k] != v {
@@ -96,8 +96,8 @@ func TestLogOutcome(t *testing.T) {
 // completed": the deferred entry sees no error and no report, so the panic itself is the error.
 func TestEndRunAfterPanic(t *testing.T) {
 	e := lastEndRunEntry(t, nil, nil, "index out of range")
-	if e["msg"] != "Run failed" || e["level"] != "error" || e["error"] != "panic: index out of range" {
-		t.Fatalf("last entry after a panic = %v, want Run failed with error \"panic: index out of range\"", e)
+	if e["msg"] != "Run failed" || e["level"] != "error" || e["error"] != "panic: index out of range" || e["version"] != Version {
+		t.Fatalf("last entry after a panic = %v, want Run failed with error \"panic: index out of range\" and version %q", e, Version)
 	}
 }
 
@@ -112,7 +112,7 @@ func TestLogOutcomeRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endRun(log, jobspec.Archive, rep, errors.New("engine: boom"), nil, false)
+	endRun(log, jobspec.Archive, rep, errors.New("engine: boom"), nil, false, "")
 	_ = log.Close()
 	data, _ := os.ReadFile(path)
 	if errb.Len() != 0 || !strings.Contains(string(data), `"msg":"Run failed"`) || !strings.Contains(string(data), "engine: boom") {
@@ -125,7 +125,7 @@ func TestLogOutcomeRouting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		endRun(log, jobspec.Archive, rep, nil, nil, always)
+		endRun(log, jobspec.Archive, rep, nil, nil, always, "")
 		if got := strings.Contains(out.String(), `"msg":"Run completed"`); got != always {
 			t.Errorf("always=%v: stdout %q", always, out.String())
 		}

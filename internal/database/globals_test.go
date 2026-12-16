@@ -1,6 +1,7 @@
 package database
 
 import (
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -120,6 +121,43 @@ func TestOpenPoolGlobals(t *testing.T) {
 			}
 			if got, want := mc.Params["sql_mode"], autoZeroMode("@@SESSION.sql_mode"); got != want {
 				t.Errorf("sql_mode = %q, want the pin %q", got, want)
+			}
+		})
+	}
+
+	// GLB-1: the statement timer, pinned from the endpoint's max_execution_time (MXE-1), is refused
+	// in any case and at any value; a name given twice is refused after lower-casing, even with
+	// the same value. A refusal names the lower-cased variable and its reason, and leaves the
+	// caller's parameters as they were, whatever was accepted before it.
+	for _, tc := range []struct {
+		name    string
+		globals []Global
+		want    string
+	}{
+		{"the timer at 0", []Global{{"max_execution_time", "0"}}, "emulated global max_execution_time: goarchive pins it on every session"},
+		{"the timer at 1000", []Global{{"max_execution_time", "1000"}}, "emulated global max_execution_time: goarchive pins it on every session"},
+		{"the timer in mixed case", []Global{{"Max_Execution_TIME", "5"}}, "emulated global max_execution_time: goarchive pins it on every session"},
+		{"the timer after an accepted global", []Global{{"range_optimizer_max_mem_size", "1048576"}, {"max_execution_time", "1000"}},
+			"emulated global max_execution_time: goarchive pins it on every session"},
+		{"a name twice with one value", []Global{{"range_optimizer_max_mem_size", "1048576"}, {"RANGE_OPTIMIZER_MAX_MEM_SIZE", "1048576"}},
+			"emulated global range_optimizer_max_mem_size: given twice"},
+		{"a name twice with two values", []Global{{"sql_mode", "'ANSI'"}, {"SQL_Mode", "''"}}, "emulated global sql_mode: given twice"},
+	} {
+		t.Run("GLB-1 "+tc.name, func(t *testing.T) {
+			mc, err := dsnConfig(cfg, tc.globals)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("dsnConfig(%+v) = %v, want %q", tc.globals, err, tc.want)
+			}
+			if mc != nil {
+				t.Errorf("dsnConfig returned a config with its error: %#v", mc.Params)
+			}
+			params := map[string]string{"sql_mode": "@@SESSION.sql_mode", "time_zone": "'+00:00'"}
+			before := maps.Clone(params)
+			if err := applyGlobals(params, tc.globals); err == nil {
+				t.Errorf("applyGlobals(%+v) accepted", tc.globals)
+			}
+			if !maps.Equal(params, before) {
+				t.Errorf("a refusal changed the caller's parameters: %#v, want %#v", params, before)
 			}
 		})
 	}

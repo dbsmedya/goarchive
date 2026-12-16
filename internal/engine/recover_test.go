@@ -72,15 +72,19 @@ func TestUncopiedErrorNamesRowsAndRemedies(t *testing.T) {
 }
 
 // TestKeySetErrorOnTheDestination: a destination recovery read names the destination's own
-// causes, not the source's cold-data wording.
+// causes, a rewritten destination row and a key that did not round-trip through MySQL, not the
+// source's cold-data wording. A pair whose PAD bits differ no longer reaches a run (PAD-1), so the
+// message no longer offers it.
 func TestKeySetErrorOnTheDestination(t *testing.T) {
 	msg := (&KeySetError{Table: "orders", Statement: string(opHeld), Requested: 2, Extra: 2, Destination: true}).Error()
-	for _, s := range []string{"recovery destination read on orders", "nothing was deleted", "PAD_CHAR_TO_FULL_LENGTH", "rewritten since its copy"} {
+	for _, s := range []string{"recovery destination read on orders", "nothing was deleted", "rewritten since its copy", "a key did not round-trip through MySQL"} {
 		if !strings.Contains(msg, s) {
 			t.Errorf("message lacks %q:\n%s", s, msg)
 		}
 	}
-	if strings.Contains(msg, "cold-data") {
-		t.Errorf("destination message uses the source wording:\n%s", msg)
+	for _, s := range []string{"cold-data", "PAD_CHAR_TO_FULL_LENGTH"} {
+		if strings.Contains(msg, s) {
+			t.Errorf("destination message has %q:\n%s", s, msg)
+		}
 	}
 }

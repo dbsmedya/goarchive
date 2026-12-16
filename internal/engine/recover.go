@@ -38,7 +38,7 @@ func (r *run) recover(ctx context.Context) error {
 	// batch boundary: the rest stays logged for the next run (M5-F3, M6-F1). Each page reads
 	// the log on its own connection, after the gate, so a pause holds no idle session that
 	// the server's wait_timeout could close under it.
-	sentinel := newSentinelGate(r.cfg.Processing.SentinelFile, r.log)
+	sentinel := r.pauseGate()
 	var after key.Key
 	for {
 		if err := sentinel.wait(ctx, r.cfg.Stop); err != nil {
@@ -48,7 +48,8 @@ func (r *run) recover(ctx context.Context) error {
 			r.report.Stopped = true
 			return nil
 		}
-		roots, err := r.loggedPage(ctx, st, after)
+		size := r.loadSize()
+		roots, err := r.loggedPage(ctx, st, after, size)
 		if err != nil {
 			return err
 		}
@@ -65,7 +66,8 @@ func (r *run) recover(ctx context.Context) error {
 			return err
 		}
 		r.report.Recovered += int64(len(roots))
-		if len(roots) < r.cfg.Processing.BatchSize {
+		r.progress.recovered(int64(len(roots)))
+		if len(roots) < size {
 			return nil
 		}
 	}
@@ -73,13 +75,13 @@ func (r *run) recover(ctx context.Context) error {
 
 // loggedPage reads the next page of logged roots in status st after the key after, on a
 // connection of its own that it returns before the page is replayed.
-func (r *run) loggedPage(ctx context.Context, st tracking.Status, after key.Key) ([]key.Key, error) {
+func (r *run) loggedPage(ctx context.Context, st tracking.Status, after key.Key, size int) ([]key.Key, error) {
 	conn, err := r.cfg.Destination.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	return r.job.Roots(ctx, conn, st, after, r.cfg.Processing.BatchSize)
+	return r.job.Roots(ctx, conn, st, after, size)
 }
 
 func (r *run) replay(ctx context.Context, st tracking.Status, roots []key.Key) error {
@@ -127,9 +129,11 @@ func (r *run) readPage(ctx context.Context, roots []key.Key) (*tree, error) {
 	return t, nil
 }
 
-// present returns the logged roots still in the source, in the order logged.
+// present returns the logged roots still in the source, in the order logged. Its read is the
+// source's, so a read MySQL ends with error 3024 records the source (AR2-1).
 func (r *run) present(ctx context.Context, src queryer, roots []key.Key) ([]key.Key, error) {
-	return r.members(ctx, src, r.root, roots, opPresent, false)
+	got, err := r.members(ctx, src, r.root, roots, opPresent, false)
+	return got, onSource(err)
 }
 
 // members returns the keys of d's table, among keys, that q holds, in the order given. A
@@ -185,7 +189,7 @@ func (r *run) checkHeld(ctx context.Context, t *tree, gone []key.Key) error {
 		keys := t.keys[n.Table]
 		held, err := r.members(ctx, dst, r.keys[n.Table], keys, opHeld, true)
 		if err != nil {
-			return err
+			return onDestination(err)
 		}
 		if lack := without(keys, held); len(lack) > 0 {
 			missing = append(missing, MissingRows{Table: n.Table, Root: n.Parent == nil, Count: int64(len(lack)), Keys: formatKeys(lack)})
@@ -194,7 +198,7 @@ func (r *run) checkHeld(ctx context.Context, t *tree, gone []key.Key) error {
 	if len(gone) > 0 {
 		held, err := r.members(ctx, dst, r.root, gone, opHeld, true)
 		if err != nil {
-			return err
+			return onDestination(err)
 		}
 		if lost := without(gone, held); len(lost) > 0 {
 			r.log.Warnf("Recovery: %d logged roots of %s are gone from both the source and the destination: their rows exist on neither server (%s)",
@@ -244,6 +248,7 @@ func (r *run) dropLogged(ctx context.Context, roots []key.Key) ([]key.Key, error
 	keep := without(roots, logged)
 	skipped := len(roots) - len(keep)
 	r.report.Skipped += int64(skipped)
+	r.progress.skipped(int64(skipped))
 	if skipped > 0 {
 		r.log.Infof("Resume: skipped %d roots of %s this job already copied", skipped, r.root.Table)
 	}

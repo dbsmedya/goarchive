@@ -37,6 +37,9 @@ or deleting. `archive`, `purge` and `copy-only` run it at startup with their own
 `validate` (every job, or one with `--job`) and `dry-run` run it on demand. A passing `validate`
 is not carried forward to a later run.
 
+Preflight checks the job's structure against MySQL. It cannot judge whether a job's `where`
+selects the rows the operator meant.
+
 The checks that run follow the job's `job_type`, under `validate` and `dry-run` too: a purge
 job is never asked for destination tables. Checks run in a fixed order and **stop at the first
 failure**, so fixing one can reveal the next. `validate` reports each job `PASSED` or `FAILED`
@@ -48,6 +51,14 @@ A failure names the check, says what is wrong, and lists the offending tables:
 PK_COLUMN_CHECK: The configured primary_key must list the PRIMARY KEY's columns, all of them, in
 key order (tables: [order_lines(primary_key (id) but the PRIMARY KEY is (order_id, line_no))])
 ```
+
+Preflight's first statements are not checks, apart from two: it reads the
+[Group Replication facts](README_GROUP_REPLICATION.md#what-is-read) of both servers (each side's
+configuration, each side's plugin state and, for a source that is a member, its view of the group)
+before it reads any table. They are read whatever is skipped, and they are what `validate` and
+`dry-run` print as the Group Replication block, and a run logs one line per entry. The two checks that judge the configurations as they
+are read, [`SOURCE_READ_ONLY_CHECK`](#source_read_only_check) and
+[`DEST_READ_ONLY_CHECK`](#dest_read_only_check), come first, and no flag skips either.
 
 Preflight computes each key-addressed statement's cap, the most key tuples it carries, and fails
 when a cap cannot be computed. `validate` and `dry-run` print the caps; a run logs one
@@ -62,6 +73,12 @@ type.
 
 | Check | archive | purge | copy-only |
 |-------|:-------:|:-----:|:---------:|
+| `SOURCE_READ_ONLY_CHECK` | ✅ | ✅ | ❌ |
+| `DEST_READ_ONLY_CHECK` | ✅ | ✅ | ✅ |
+| `SOURCE_GROUP_VIEW_PERMISSION_CHECK` | ✅ | ✅ | ✅ |
+| `GROUP_MULTI_PRIMARY_CHECK` | ✅ | ✅ | ✅ |
+| `REPLICATION_TYPE_CHECK` | ✅ (replication enabled) | ✅ (replication enabled) | ❌ |
+| `PAD_CHAR_TO_FULL_LENGTH_CHECK` | ✅ | ✅ | ✅ |
 | `TABLE_EXISTENCE_CHECK` | ✅ | ✅ | ✅ |
 | `PRIMARY_KEY_CHECK` | ✅ | ✅ | ✅ |
 | `KEY_TYPE_UNSUPPORTED` | ✅ | ✅ | ✅ |
@@ -74,6 +91,7 @@ type.
 | `DEST_TABLE_EXISTENCE_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_STORAGE_ENGINE_CHECK` | ✅ | ❌ | ✅ |
 | `COLUMN_CHARSET_CHECK` | ✅ | ✅ | ✅ |
+| `PAD_CHAR_KEY_CHECK` | ✅ | ✅ | ✅ |
 | `DEST_KEY_IDENTITY_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_SCHEMA_COMPATIBILITY_CHECK` | ✅ | ❌ | ✅ |
 | `DEST_WRITE_PERMISSION_CHECK` | ✅ | ❌ | ✅ |
@@ -90,6 +108,19 @@ type.
 | `DELETE_TRIGGER_CHECK` | ✅ | ✅ | ❌ |
 | `MAX_ALLOWED_PACKET_CHECK` | ✅ | ✅ | ✅ |
 
+- **The two read-only checks and `SOURCE_GROUP_VIEW_PERMISSION_CHECK`** are the checks of preflight's
+  first two stages, which read the [Group Replication facts](README_GROUP_REPLICATION.md#what-is-read)
+  before any table. The read-only checks come first, on each side's configuration, so a server that is
+  read-only is refused before the plugin-state read that a Group Replication fence can hold
+  ([a failover's backlog](README_GROUP_REPLICATION.md#a-failovers-backlog)). The view's check refuses only a
+  source that is a Group Replication member whose account cannot read the group's view; a source
+  without the plugin is never asked, and nothing is refused. A source that is read-only, an archive's
+  or a purge's, is refused for that first, even when its account also lacks the view's grant.
+- **`GROUP_MULTI_PRIMARY_CHECK`** judges the mode of each server whose plugin is `ACTIVE` with a group name,
+  right after those facts, for every job type. No flag but its own, `--allow-multi-primary`, skips it:
+  `--skip-dangerously-validate-preflight-allow-experimental` does not.
+- **`PAD_CHAR_TO_FULL_LENGTH_CHECK` and `PAD_CHAR_KEY_CHECK`** run for every job type, and no flag skips
+  either: `--skip-dangerously-validate-preflight-allow-experimental` does not.
 - **Purge** copies nothing, but its tracking tables live in the destination's `job_schema`, so
   it still connects to the destination and runs `JOB_SCHEMA_PERMISSION_CHECK`.
 - **Copy-only** deletes nothing, so no cascade can fire: it skips the foreign-key visibility
@@ -103,14 +134,15 @@ type.
 
 ## Connection checks
 
-These run when GoArchive connects, before preflight and before any tracking row is written.
+These run when GoArchive connects, before preflight and before any tracking row is written;
+`PAD_CHAR_TO_FULL_LENGTH_CHECK` also compares the two sides in preflight.
 `--skip-dangerously-validate-preflight-allow-experimental` does not reach them.
 
 ### `SRC_DEST_IDENTITY_CHECK`
 
 Source and destination report the same `server_uuid` and the same schema name (compared without
 regard to letter case). An archive into itself would verify the table against itself and then
-delete the only copy.
+delete the only copy. A different schema on the same server is allowed.
 
 ```
 failed to connect to databases: SRC_DEST_IDENTITY_CHECK: source and destination
@@ -119,9 +151,11 @@ schema=app at db1:3306). GoArchive refuses: it would verify the table against
 itself and delete the only copy. …
 ```
 
-**Fix:** point `destination` at a different server or schema. Letter case and servers cloned
-from one data directory:
-[Source and destination must be different databases](README_LIMITATIONS.md#source-and-destination-must-be-different-databases).
+**Fix:** point `destination` at a different server or schema. Schema names that differ only in
+letter case count as one schema on every server. For two servers cloned from one data directory,
+which share `auto.cnf` and so `server_uuid`: on the standalone archive server, stop mysqld, remove
+`auto.cnf` from the data directory, and start it again to get a new `server_uuid`. A replicating
+server follows MySQL's guidance for changing `server_uuid`.
 
 ### `AUTO_INCREMENT_ZERO_MODE_CHECK`
 
@@ -176,6 +210,77 @@ change. The check proves the session at connect, per physical connection; a mult
 that changes the session between statements is not covered, as with the other session pins.
 Replica connections are pinned but not checked: they read replica status only.
 
+### `GROUP_CONSISTENCY_CHECK`
+
+After a failover the new primary of a Group Replication group is read-only and applies the backlog it held
+when it was elected. A session whose `group_replication_consistency` includes the fence
+(`BEFORE_ON_PRIMARY_FAILOVER`, `BEFORE`, `AFTER` or `BEFORE_AND_AFTER`) is held there until it has, so it never
+reads the old state; an `EVENTUAL` session reads at once, and can read around the backlog
+([a failover's backlog](README_GROUP_REPLICATION.md#a-failovers-backlog)). So every new source and
+destination connection, at startup or opened later by its pool, a replacement in the middle of a run included,
+is made to be fenced before the pool hands it out. It asks the server two things on the connection and keeps
+them apart: whether the Group Replication plugin is `ACTIVE`, which says whether the rule applies, and the
+session's own `group_replication_consistency`, which says whether the session is fenced. The server's global
+value decides nothing.
+
+| The plugin | The session's value | What GoArchive does |
+|---|---|---|
+| Not installed, or any status but `ACTIVE` | Any, or none | Nothing: the rule does not apply, and the session is left as it was found |
+| Its state cannot be read | | Refuses the connection |
+| `ACTIVE`, running in a group or not | `EVENTUAL` | Sets the session to `BEFORE_ON_PRIMARY_FAILOVER`, reads it again, and requires it |
+| `ACTIVE` | `BEFORE_ON_PRIMARY_FAILOVER`, `BEFORE`, `AFTER`, `BEFORE_AND_AFTER` | Nothing: an operator's stronger choice is never weakened |
+| `ACTIVE` | Another value, or none | Refuses the connection |
+| `ACTIVE` | Cannot be read, the `SET` is refused, or it does not read back as set | Refuses the connection |
+
+A server without the plugin is not changed. Each new connection to it costs four small reads of the plugin's state
+and the session's consistency, none of which reads a table of the job (a new connection to a plain server sends ten
+statements in all: the driver's three, the two checks above, the read of
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check) and these four). A refusal fails the run with the server named, what was found, and the two ways out:
+
+```
+GROUP_CONSISTENCY_CHECK: gr2:3306: cannot set the session's group_replication_consistency to BEFORE_ON_PRIMARY_FAILOVER: Error 1227 (42000): Access denied; you need (at least one of) the SYSTEM_VARIABLES_ADMIN or SESSION_VARIABLES_ADMIN privilege(s) for this operation. GoArchive makes every session on a server whose Group Replication plugin is active wait for a newly elected primary's backlog, and it will not run on one it cannot make so. Either give this account the privilege the server asks for that SET (SESSION_VARIABLES_ADMIN or SYSTEM_VARIABLES_ADMIN, where it asks for one), or make a stronger value this account's or the server's default: group_replication_consistency BEFORE_ON_PRIMARY_FAILOVER, BEFORE, AFTER or BEFORE_AND_AFTER
+```
+
+**Fix:** one of the two ways out. The `SET` needs no grant beyond the documented ones on the servers measured
+([Permissions](README_PERMISSIONS.md#privilege-matrix)). A connection that dies during the check is an ordinary
+connection failure, retried like one; a refusal is a property of the server and the account and is not retried.
+Replica connections are not checked: they read replica status only.
+
+### `PAD_CHAR_TO_FULL_LENGTH_CHECK`
+
+With `PAD_CHAR_TO_FULL_LENGTH` in a session's `sql_mode`, MySQL returns a `CHAR` value padded with spaces to the
+column's full width, and GoArchive binds the bytes it reads back as keys. Each session keeps its server's setting
+([Session settings](README_CONFIGURATION.md#session-settings)), so a source and a destination that differ return the
+same `CHAR` value differently. This check refuses such a pair, for every job type: preflight reads `@@SESSION.sql_mode`
+on each side after the read-only and [Group Replication](README_GROUP_REPLICATION.md#what-is-read) checks, before it
+reads any table, and compares the two. The mode is on when `PAD_CHAR_TO_FULL_LENGTH` is one of the comma-separated values,
+in any letter case:
+
+```
+PAD_CHAR_TO_FULL_LENGTH_CHECK: the source session has PAD_CHAR_TO_FULL_LENGTH off and the destination session has it on. The two servers then return the same CHAR value differently, so the job is refused; no flag allows it. Give both data connections the same setting (the server's global sql_mode, or its init_connect where that applies to the account) and reconnect. A where over CHAR columns matches other rows under another setting. If the job has unfinished work, reconcile it on both servers before changing a setting; before resuming, review every root the where then selects, not only the dry-run's first batch.
+```
+
+The same rule holds for every connection a run opens later. Every new source and destination connection, at
+startup or opened later by its pool, reads its session's `sql_mode` after the character-set check; once it has
+passed the [failover fence](#group_consistency_check), the first such connection of a pool sets that pool's setting,
+and a later one with the other setting is closed before the pool hands it out:
+
+```
+PAD_CHAR_TO_FULL_LENGTH_CHECK: db1:3306: a new connection has PAD_CHAR_TO_FULL_LENGTH on, and this run's earlier connections to the server had it off. The server's sql_mode changed during the run, or a proxy sent the connection to a server with another setting. The connection was closed and no job statement ran on it.
+```
+
+A statement that needed that connection fails with this error, possibly after earlier batches committed; what the run
+had logged and not finished stays pending, and the next start judges the pair afresh. A read the server refuses, or
+answers in the wrong shape, refuses the connection with the cause (`cannot read the session's sql_mode`); a connection
+that dies during the read is an ordinary connection failure, retried like one. The check proves the session when the
+connection is admitted; a proxy that moves an admitted session to another server is not covered, as with the other
+session pins. Replica connections are not checked: they read replica status only.
+
+**Fix:** give both data connections the same setting. Changing it changes which rows a `where` over `CHAR` columns
+selects, and a job with unfinished work resumes under the new one: read
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work)
+first. With the mode on both sides, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check) judges the job's keys.
+
 ---
 
 ## Source structure checks
@@ -189,7 +294,7 @@ the source schema, MySQL hides it entirely and this check fails rather than
 
 **Fix:** correct the table name, or point `source.database` at the right schema. Archive a
 view's underlying table instead. Under `lower_case_table_names=1`, write table names in lower
-case.
+case: a mixed-case name is not found, and this check refuses it.
 
 ### `STORAGE_ENGINE_CHECK`
 
@@ -247,10 +352,18 @@ A job table has no `PRIMARY KEY`, so its rows cannot be addressed.
 A primary-key column cannot identify rows. Allowed: the integer types, `DECIMAL`, `CHAR`,
 `VARCHAR`, `BINARY`, `VARBINARY`, `DATE`, `DATETIME`, `TIMESTAMP`, `TIME` and `YEAR`, without a
 prefix length. `FLOAT`/`DOUBLE` are approximate, `ENUM`/`SET` sort by their internal index, and
-`BIT` is not supported. Temporal key values must also be valid
-([temporal identities](README_LIMITATIONS.md#temporal-values-and-identities)).
+`BIT` is not supported.
 
 **Fix:** choose another root table, or leave the table out of the job.
+
+**Temporal key values** must also be valid. `DATE` is `YYYY-MM-DD`. `DATETIME` and `TIMESTAMP` add
+` HH:MM:SS` and an optional fraction: a dot and one to six digits. The year is 0001 to 9999, the day
+must exist in its month, and the clock must be valid, so a leap second (`:60`) is refused. A zero
+date, an invalid clock, a timezone suffix or a leap second is refused with
+`TEMPORAL_READ_CONTRACT`. The check runs in GoArchive on the text the server returns, whatever the
+server's SQL modes, and no flag or configuration key skips it. The key text is kept as the server
+wrote it. Recovery reads the keys it logged the same way, so a refused key fails the run before the
+delete of the batch or recovery page that meets it; batches and pages before it are already deleted.
 
 `PRIMARY_KEY_CHECK` and `KEY_TYPE_UNSUPPORTED` run even under
 `--skip-dangerously-validate-preflight-allow-experimental`, because the SQL is built from the keys.
@@ -274,11 +387,56 @@ of key order.
 
 Each `foreign_key` column must exist in its table and pair with the parent key column it
 references (`references`, by position): two integer types of the same signedness, two `DECIMAL`
-types, two character types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
+types, two `CHAR` or two `VARCHAR` types with the same charset and collation, `BINARY(n)` with `BINARY(n)`,
 `VARBINARY` with `VARBINARY`, or the same temporal type with the same fractional precision. A
 nullable `foreign_key` column is allowed: a child row with a NULL in it matches no parent.
 
-**Fix:** correct `foreign_key` or `references`, or align the column types.
+A `CHAR` column never pairs with a `VARCHAR` one, in either direction, at any level of the tree and any position of
+a composite relation, in every collation and whatever the SQL mode; within one type the lengths may differ. Under a
+NO PAD collation (the `utf8mb4` collations with `0900` in their name, the default `utf8mb4_0900_ai_ci` among them)
+InnoDB holds such a foreign key on the `CHAR` value's padded bytes, while the server returns that value without its
+padding and discovery binds it so: children were missed and cascaded away uncopied, detached by `SET NULL` or left on
+the source, or a child of another parent was taken, and verification, which reads only the rows discovery found,
+passed. The refusal names the pair, with the type's reason even when the collations differ too:
+
+```
+children.parent_id (varchar(8)) -> parentrows.id (char(8)): CHAR and VARCHAR do not pair: InnoDB compares a CHAR value with its padding and GoArchive's reads do not; give both columns the same type
+```
+
+This rule alone runs under `--skip-dangerously-validate-preflight-allow-experimental` too, under the same code,
+because the loss is silent; the bypass skips the rest of the check.
+
+**Fix:** correct `foreign_key` or `references`, or align the column types. For a `CHAR` with a `VARCHAR`, give both
+columns one type; a job that already ran with such a relation:
+[Upgrading to 3.1](README_UPGRADING_3_1.md#char-and-varchar-relation-columns-jobs-refused-that-30-ran).
+
+### `PAD_CHAR_KEY_CHECK`
+
+When both data sessions have `PAD_CHAR_TO_FULL_LENGTH` on ([`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check)),
+MySQL returns a `CHAR` value padded to its full width, and GoArchive binds those bytes back. A key read that way can
+skip a root, find no children for a parent, or leave a cascade to delete children that were never copied, while the
+run reports success. So a job is refused when a column it addresses rows by has the base type `char`, of any length
+and collation (`NATIONAL CHAR` included, as MySQL reports it as `char`):
+
+| Job type | Columns judged |
+|---|---|
+| `archive`, `copy-only` | on the source, every column of each job table's primary key and of each relation (the child's `foreign_key` columns and the parent's columns they reference); on the destination, the column of the same name for each of those, and every column of each destination table's own primary key |
+| `purge` | the same columns on the source only |
+
+The message names every such column once, in the tree's order, with its type and why it is judged (`key`,
+`foreign_key`, `references`, `primary key`); a destination column is marked `destination:`:
+
+```
+PAD_CHAR_KEY_CHECK: both data sessions have PAD_CHAR_TO_FULL_LENGTH on, and this job addresses rows by CHAR columns: parentrows.id char(8) (key), children.parent_id char(12) (foreign_key). Under this mode GoArchive can skip roots and miss child rows of such keys without an error, so the job is refused; no flag allows it. Turning the mode off for both data connections changes which rows a where over CHAR columns matches. If the job has unfinished work, reconcile it on both servers before changing the mode; before resuming, review every root the where then selects, not only the dry-run's first batch.
+```
+
+A `CHAR` column that is only copied, or only named in the `where`, is not judged; `BINARY` and `VARCHAR` columns
+return the same bytes under the mode. With the mode off on either side the check judges nothing. It runs after
+`COLUMN_CHARSET_CHECK`, under `--skip-dangerously-validate-preflight-allow-experimental` too.
+
+**Fix:** turn the mode off for both data connections, after reading
+[Changing PAD_CHAR_TO_FULL_LENGTH with unfinished work](README_OPERATIONS.md#changing-pad_char_to_full_length-with-unfinished-work),
+or leave the table out of the job.
 
 ---
 
@@ -449,13 +607,164 @@ Three states fail, and the message names the state:
 | State | Meaning | Fix |
 |---|---|---|
 | absent | no grant exists at any scope | grant the privilege |
-| unconfirmed | a grant may exist but cannot be proven ([why](README_PERMISSIONS.md#the-provable-grant-rule)) | grant it **directly** to the account, at schema or table scope |
+| unconfirmed | a grant may exist but cannot be proven ([why](README_PERMISSIONS.md#the-provable-grant-rule)) | grant it **directly** to the account, at schema or table scope (schema scope only for `JOB_SCHEMA_PERMISSION_CHECK`) |
 | unknown | the privilege fact was not populated | report it: an inspection problem, not a configuration one |
 
 Table-scoped checks name `TABLE(state)`, e.g. `orders(unconfirmed)`;
 `JOB_SCHEMA_PERMISSION_CHECK` names `PRIVILEGE(state)`, e.g. `CREATE(unconfirmed)`, because it
 tests four privileges on one schema. Each fix is a
 [grant recipe](README_PERMISSIONS.md#grant-recipes).
+
+### `SOURCE_READ_ONLY_CHECK`
+
+An archive or a purge deletes from the source, and a run's recovery replays deletes there, so a
+source with `read_only` or `super_read_only` on is refused before anything is copied or replayed. It
+is judged on the source's configuration, preflight's first statement there, and says which of the two
+variables is on. Which one stops GoArchive's own account depends on its privileges, so the check
+refuses on either. It runs for an archive and a purge; a copy-only run never writes the source and is
+exempt (reading a secondary or a replica is a use [the docs describe](README_GROUP_REPLICATION.md)).
+Under `--skip-dangerously-validate-preflight-allow-experimental` it still runs, and no other flag skips it.
+
+It applies to any read-only source, a plain replica included. On a Group Replication group a
+secondary is read-only, and so is a newly elected primary until it has applied its backlog
+([a failover's backlog](README_GROUP_REPLICATION.md#a-failovers-backlog)). The refusal is the same either
+way. Its last sentence says why, from the role of the source's own row in its group's view, which is read
+after the configuration and is not held by a failover's fence:
+
+| The source | The message ends with |
+|---|---|
+| A `SECONDARY` | `The source is a SECONDARY of group <name>; the primary is <host:port>.` |
+| The `PRIMARY` of its group, and read-only | `The source is the PRIMARY of group <name> and is read-only: it was newly elected and is still applying its backlog, or an operator made it read-only. Run again when it is writable.` GoArchive cannot tell the two apart, and says both |
+| Not a member of a group, or a member that is not `ONLINE` | The general sentence: `On a Group Replication group a secondary is read-only, and so is a newly elected primary until it has applied its backlog.` A plain read-only server's view is not read |
+| A member whose account cannot read the group's view | The general sentence, and the grant: `GRANT SELECT ON performance_schema.replication_group_members TO <user>`. The refusal is issued either way |
+
+```
+SOURCE_READ_ONLY_CHECK: the source is read-only (super_read_only is ON). An archive or a purge deletes
+from the source, and its recovery replays deletes there, so it is refused before anything is copied or
+replayed. The source is a SECONDARY of group 8a94f357-aab4-11df-86ab-c80aa9429563; the primary is gr1:3306.
+```
+
+Point the job at a source that is writable, or wait until the primary is, and run again. The log's
+roots stay as they are and the next run recovers them.
+
+A copy-only run whose source is the `PRIMARY` of its group in its own view and is read-only is not refused: a
+primary an operator made read-only is a legitimate source for a copy. It prints one warning before its first table
+read, under every flag: if the source was newly elected, the server holds the run's reads until it has applied its
+backlog, for at most the session's `wait_timeout`; and how a held run is stopped (two signals, or one after a `stop`
+over the control socket). A secondary, a writable primary and a plain server get no warning.
+
+### `DEST_READ_ONLY_CHECK`
+
+Every job type writes to the destination: its data, or its tracking tables. A destination with
+`super_read_only` on is refused before anything else is asked of it, for an archive, a purge and a
+copy-only run, and `validate` and `dry-run` answer for the job as a run would. No account can write
+under `super_read_only`, so the check refuses no run that could have written at that moment; it is
+also what a Group Replication secondary and a newly elected primary are set to. `read_only` alone
+still lets a privileged account write and is not refused: such a run works, or fails at its first
+write, as it does today. No flag skips this check, and nothing bypasses it, because the server would
+refuse the writes.
+
+```
+DEST_READ_ONLY_CHECK: the destination is read-only (read_only and super_read_only are ON). Every job
+writes to the destination: its data, or its tracking tables, so it is refused before anything else is
+asked of it. On a Group Replication group a secondary is read-only, and so is a newly elected primary
+until it has applied its backlog.
+```
+
+When both servers are read-only, the source's refusal is the one reported: it is judged first, and the
+destination's configuration is not read for a job that is already refused.
+
+### `SOURCE_GROUP_VIEW_PERMISSION_CHECK`
+
+A source that is a Group Replication member (its plugin is `ACTIVE` and a group name is set)
+needs `SELECT` on `performance_schema.replication_group_members`: GoArchive reads the group's
+view to tell whether the source is a running member. It is not one of the provable-grant checks
+above: the server's own refusal (error 1142) is the answer, so it has no states, and it is judged
+before any table is read, so nothing has been locked, copied or replayed when it fails. A source
+without the plugin is never asked and needs nothing. Runs for every job type.
+
+```
+SOURCE_GROUP_VIEW_PERMISSION_CHECK: The source is configured for Group Replication group
+8a94f357-…, and its account cannot read the group's view (replication: group_members: Error 1142
+(42000): SELECT command denied to user 'ga_src'@'…' for table 'replication_group_members').
+GoArchive reads the view to tell whether the source is a running member of the group; grant it
+directly to the account (GRANT SELECT ON performance_schema.replication_group_members TO <user>)
+```
+
+### `GROUP_MULTI_PRIMARY_CHECK`
+
+GoArchive serializes runs with advisory locks, and an advisory lock is local to one server. In a Group Replication
+group in multi-primary mode two runs connected to different members are not serialized, which is the mistake
+the locks exist to catch, so a multi-primary group is refused. 3.1 supports single-primary groups.
+
+The check reads one fact of each server whose plugin is `ACTIVE` with a group name, the source and then the
+destination: `group_replication_single_primary_mode`, as the server spells it. It judges that value and no member's
+role: a group in multi-primary mode with one member `ONLINE` and a peer recovering shows one primary, and the
+peer becomes a second writer when it returns. It needs no privilege beyond connecting, so a destination that is a
+member needs no new grant. It runs for every job type, after the group facts and before any table is read.
+
+| The server's value | Outcome |
+|---|---|
+| `ON` | passes: single-primary |
+| `OFF` | refused: multi-primary |
+| no value returned although the plugin is active | refused, as `"the <side>'s group mode could not be read"` |
+| any other text | refused the same way, naming the text as the server spelled it |
+
+The value is the one the server is configured with. On a source that is a running member (its own row in the
+group's view is `ONLINE`) that is the group's mode in force, and the refusal says the group is in multi-primary
+mode. On a source that is not a running member, and on every destination (whose view is not read), it is the
+server's own setting, which can differ from its group's when the server was down during a switch, and the
+refusal says that the server is configured for multi-primary mode, and no more. A server that is not running
+and is configured single-primary passes, whatever its group has become since.
+
+```
+GROUP_MULTI_PRIMARY_CHECK: the source is a member of Group Replication group 8a94f357-…, and the group is in
+multi-primary mode (group_replication_single_primary_mode is OFF). GoArchive serializes runs with advisory
+locks, and an advisory lock is local to one member, so in multi-primary mode two runs connected to different
+members are not serialized. GoArchive 3.1 supports single-primary groups. Run the job against a single-primary
+group, or accept this with --allow-multi-primary (command line only).
+```
+
+`--allow-multi-primary` is the one bypass: a command-line flag of `archive`, `purge`, `copy-only`, `validate`
+and `dry-run`, with no configuration key. It accepts every refusal above, the "could not be read" cases
+included, and prints one banner for each side it accepted, naming the case:
+
+```
+WARNING: --allow-multi-primary: the source is a member of Group Replication group 8a94f357-…, and the group is
+in multi-primary mode (group_replication_single_primary_mode is OFF). Advisory locks are local to one member,
+so two runs connected to different members are not serialized; GoArchive 3.1 supports single-primary groups.
+```
+
+It says nothing when nothing was refused. The bypass does not make the job safe: multi-primary mode has
+restrictions of its own (cascading foreign keys among them) that GoArchive does not test, and the second run, on
+another member, is not stopped by the first run's locks. The mode is judged once, at the start: a mode switched
+during a run is not detected.
+
+### `REPLICATION_TYPE_CHECK`
+
+A server listed in `replication.servers` with `type: group` must be configured for Group Replication: its
+plugin `ACTIVE` with a group name, and the same group as the source's when the source is configured for one. The
+check reads each group server's state through the connection opened to it, which needs no privilege. It runs for
+an archive and a purge with `replication.enabled: true`: a copy-only job deletes nothing and never asks the gate,
+and with replication off there is no gate. It is a policy check, so
+`--skip-dangerously-validate-preflight-allow-experimental` skips it. It follows the group facts, whose source group
+it compares with.
+
+The refusal names every wrong server, the type written and what was found:
+
+```
+REPLICATION_TYPE_CHECK: replication.servers[1] gr9.internal:3306 is listed with type: group, but the Group
+Replication plugin is not installed on it. A server listed with type: group must be configured for the source's
+group; an asynchronous replica is listed without a type, or with type: async.
+```
+
+The other findings are: the plugin is `INACTIVE` or `DISABLED` (or another state) on it, it is `ACTIVE` with no group
+name set, or it is configured for another group than the source's (the message names both).
+
+A server whose state cannot be read, because its connection failed after it was opened or the read errored, is not
+judged: one `WARNING: REPLICATION_TYPE_CHECK: …` line says so (on stderr like a run banner, and in the log) and the run
+goes on, the replication gate deciding about it. A server that is down when the command starts fails the connection
+phase, for every monitored server, before preflight.
 
 ### `SOURCE_SELECT_PERMISSION_CHECK`
 
@@ -530,8 +839,12 @@ The message names the server, the statement, the table and the bytes needed, and
 that fit: raise `max_allowed_packet` to at least that size; lower `batch_size` or
 `batch_delete_size` to the largest count that fits; or, for a statement at its cap, lower
 `range_optimizer_max_mem_size` (set it, when it is 0) to shrink the cap. INSERTs carry rows, not
-keys, and are not bounded here: the driver sends their large values separately, so what can still
-fail them is one value larger than the destination's packet, or rarely the whole statement
+keys, and are not bounded here: the copy sizes each by its bytes when it runs, against its
+connection's `max_allowed_packet` and the destination's value this check read (its connection's
+alone when the check was skipped), and splits a group of rows that does not fit
+([INSERT diagnostics and subdivision](README_OPERATIONS.md#insert-diagnostics-and-subdivision)). What
+can still fail one is a value larger than the destination's packet, or an INSERT the copy finds no
+way to split
 ([Known Limits](README_LIMITATIONS.md#a-value-larger-than-the-destinations-max_allowed_packet-fails-its-batch)).
 
 ---
@@ -549,6 +862,16 @@ Logged, never fatal:
   a charset difference under sha256 verification, column names that differ only in ASCII
   letter case, and a column order that differs from the source's
   ([Schema compatibility rules](#schema-compatibility-rules)).
+- **A copy-only run on a read-only Group Replication `PRIMARY`**, under
+  `--skip-dangerously-validate-preflight-allow-experimental` too: one `WARNING:` noting that a
+  newly elected primary holds reads until it has applied its backlog and how to stop a held run
+  ([`SOURCE_READ_ONLY_CHECK`](#source_read_only_check)). It prints on stderr like a run banner.
+- **A Group Replication source that no group server watches**, for archive and purge jobs with
+  `replication.enabled: true`, under `--skip-dangerously-validate-preflight-allow-experimental` too: one
+  `WARNING: replication: the source is a Group Replication member and no server of type group is monitored: the
+  group's backlog does not hold this job`, when the source is an `ONLINE` member and no `type: group` server is
+  listed. It is a warning and not a refusal, because gating only an asynchronous replica is a legitimate
+  choice. It prints on stderr like a run banner.
 - **A JSON column under `verification: count` or `none`**, for archive and copy-only jobs, under
   `--skip-dangerously-validate-preflight-allow-experimental` too: one `WARNING:` naming every JSON
   column of the job's source tables, and every destination column that is JSON where its same-named
@@ -567,7 +890,9 @@ Logged, never fatal:
   ```
 
 Preflight logs them at warning level, under every command, so `logging.level: error` hides them. The
-JSON warning is the exception: like a run banner, it prints on stderr whatever the log level.
+JSON warning, the copy-only read-only-primary warning, the `--allow-multi-primary` banner, and the
+two replication warnings (the unmonitored group and an unreadable group server) are the exception:
+like a run banner, they print on stderr whatever the log level.
 
 ---
 
@@ -593,7 +918,7 @@ These run-time failures are not preflight checks either, and stay active under
 
 | Identifier | Meaning | Explained in |
 |---|---|---|
-| `TEMPORAL_READ_CONTRACT` | A temporal value, its metadata, or a key identity could not be established | [Temporal identities](README_LIMITATIONS.md#temporal-values-and-identities) |
+| `TEMPORAL_READ_CONTRACT` | A temporal value, its metadata, or a key identity could not be established | [Temporal key values](#key_type_unsupported) |
 | `INSERT_DIAGNOSTIC_REJECTED` | The INSERT raised a forbidden condition; the message carries its code, level and a bounded preview | [INSERT diagnostics](README_OPERATIONS.md#insert-diagnostics-and-subdivision) |
 | `INSERT_DIAGNOSTICS_UNPROVEN` | The INSERT's diagnostics could not be read completely | [INSERT diagnostics](README_OPERATIONS.md#insert-diagnostics-and-subdivision) |
 
@@ -700,16 +1025,26 @@ it starts:
 WARNING: --skip-dangerously-validate-preflight-allow-experimental: preflight's policy checks are skipped (storage
 engines, permissions, triggers, foreign-key coverage, destination compatibility, packet size).
 The keys are still read from MySQL; a run still checks the job's log key and binding. A misspelled
-foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK.
+foreign_key column fails as a statement-caps error instead of RELATION_KEY_CHECK. A relation that
+pairs a CHAR with a VARCHAR column is still refused by RELATION_KEY_CHECK.
 ```
 
-Still enforced on a run: the [connection checks](#connection-checks), `PRIMARY_KEY_CHECK`,
-`KEY_TYPE_UNSUPPORTED`, `COLUMN_CHARSET_CHECK`, the statement caps (computed from the source keys
+Still enforced on a run: the [connection checks](#connection-checks), the
+[Group Replication facts](README_GROUP_REPLICATION.md#what-is-read) and so
+`SOURCE_GROUP_VIEW_PERMISSION_CHECK` (the identity and the report depend on them, so no flag skips
+their reads), [`SOURCE_READ_ONLY_CHECK`](#source_read_only_check) and
+[`DEST_READ_ONLY_CHECK`](#dest_read_only_check) (judged on the configurations those reads
+return, and no flag skips them either), [`GROUP_MULTI_PRIMARY_CHECK`](#group_multi_primary_check) (judged on the
+mode those reads return; `--allow-multi-primary` is its only bypass),
+[`PAD_CHAR_TO_FULL_LENGTH_CHECK`](#pad_char_to_full_length_check), `PRIMARY_KEY_CHECK`,
+`KEY_TYPE_UNSUPPORTED`, the [`CHAR` and `VARCHAR` rule](#relation_key_check) of `RELATION_KEY_CHECK`,
+`COLUMN_CHARSET_CHECK`, [`PAD_CHAR_KEY_CHECK`](#pad_char_key_check), the statement caps (computed from the source keys
 and, for archive and copy-only, the destination keys, which must be readable), the job's
 [startup checks](README_JOBS_SCHEMA.md#startup-checks), and the run-time guards above. The JSON
-warning is still printed. Every other check in
+warning, the copy-only read-only-primary warning and the unmonitored-group warning are still
+printed (as is the `--allow-multi-primary` banner when that flag accepts a group). Every other check in
 [the table](#which-checks-run-for-which-command) is skipped, `TABLE_EXISTENCE_CHECK`,
-`PK_COLUMN_CHECK`, `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
+`PK_COLUMN_CHECK`, the rest of `RELATION_KEY_CHECK` and `FK_INDEX_CHECK` included. `dry-run` prints the same
 warning, but it never reads the tracking tables, so it does not test the job's registration or
 binding: a dry-run that passes does not promise the run will start. `validate` has no skip flag.
 

@@ -1,12 +1,49 @@
 name: CI
 
+# A change reaches dev/goarchive-3.1 through a pull request, whose run already checked the merged
+# tree, so the push that the merge makes does not run CI again there. main keeps both.
 on:
   push:
-    branches: [main, master, v3]
+    branches: [main]
   pull_request:
-    branches: [main, master, v3]
+    branches: [main, dev/goarchive-3.1]
 
 jobs:
+  # Whether the Windows job has anything to test in this change. A run for main always has: a
+  # release ships from there. Elsewhere it has when the change touches anything under cmd/ or
+  # internal/, the module files or this workflow, both sides of a rename included. A decision that
+  # cannot be made (no base, a base that cannot be read, a comparison that fails, this job failing)
+  # runs the job.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.paths.outputs.windows }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether the Windows job runs
+        id: paths
+        env:
+          TARGET: ${{ github.base_ref || github.ref_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # windows=false only after a comparison that succeeded and found no change in the
+          # paths below. Every other outcome runs the Windows job.
+          windows=true
+          if [ "$TARGET" != "main" ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            status=0
+            git diff --quiet --no-renames "$BASE" HEAD -- cmd internal go.mod go.sum .github/workflows/ci.yml || status=$?
+            if [ "$status" -eq 0 ]; then
+              windows=false
+            fi
+          fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+
   check:
     name: Check
     runs-on: ubuntu-latest
@@ -46,6 +83,8 @@ jobs:
 
   logger-windows:
     name: Logger on Windows
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.windows != 'false' }}
     runs-on: windows-latest
 
     steps:
@@ -59,5 +98,21 @@ jobs:
 
       # A release ships a Windows binary, where a log file's mode sets only the read-only
       # attribute (GH #5: log files are created owner-only). The logger's tests run there too.
-      - name: Logger tests
-        run: go test ./internal/logger/ -count=1
+      # So do the control socket's platform tests (TEL-1): the lock, the stale-socket and
+      # identity checks, the path limit, and the probes of how Windows answers a connect.
+      # The close probe skips on Windows (CTL-W3). The -v flag logs what the probes saw.
+      # The client's tests (TEL-1 C7) run in the step after this one.
+      - name: Logger and control tests
+        run: go test ./internal/logger/ ./internal/control/... ./internal/controlpath/ -count=1 -v
+
+      # The control client's exchange and exit codes against a real server and test listeners, and
+      # the command's own TestControl tests. A separate step: a PowerShell step's exit code is its
+      # last command's, so a second go test in the step above could hide a failure of the first.
+      - name: Control client tests
+        run: go test ./cmd/goarchive/cmd/ -run TestControl -count=1 -v
+
+      # The credential file tests cover the login file's %APPDATA% location, a directory refused,
+      # the drive-letter rule and an invalid file name for password_file, and the reading rules shared
+      # with Unix. Windows checks no mode and opens files read-only. A separate step for the reason above.
+      - name: Credential file tests
+        run: go test ./internal/jobspec/ -run TestCredentials -count=1 -v

@@ -8,6 +8,8 @@ import (
 
 	"github.com/dbsmedya/dbsgomysql/pkg/sqlutil"
 	"github.com/dbsmedya/dbsgomysql/pkg/validations"
+
+	"github.com/dbsmedya/goarchive/v3/internal/database"
 )
 
 // facts are the library's table facts for job_schema. Every schema fact comes from
@@ -69,9 +71,16 @@ func open(ctx context.Context, db *sql.DB, jobSchema string, f facts) (*Store, e
 		return nil, err
 	}
 	if err := db.QueryRowContext(ctx, "SELECT @@SESSION.range_optimizer_max_mem_size").Scan(&s.budget); err != nil {
-		return nil, fmt.Errorf("tracking: read range_optimizer_max_mem_size: %w", err)
+		return nil, onDestination(fmt.Errorf("tracking: read range_optimizer_max_mem_size: %w", err))
 	}
 	return s, nil
+}
+
+// onDestination marks MySQL error 3024 from a tracking read with the destination, whose pool every
+// tracking statement runs on (MXE-1). It is applied where each read returns its error, so an
+// operation around the read, such as the schema lock's wait, cannot mark one for itself.
+func onDestination(err error) error {
+	return database.OnEndpoint(database.EndpointDestination, err)
 }
 
 func (s *Store) logTable(id int64) (name, qualified string) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/lock"
 )
@@ -108,7 +109,8 @@ func (g *killingGate) sessions(ctx context.Context, holder int64) ([]int64, erro
 
 // The old orders are counted by the job's where, not by id: under PAD_CHAR_TO_FULL_LENGTH the
 // CHAR(36) id 'new' reads back padded, and a NO PAD collation then counts it as old (release
-// verify 38791273276, row sql_mode_pad_char).
+// verify 38791273276, row sql_mode_pad_char). The count is right in either mode; with the mode
+// on both servers this CHAR-key job is now refused (PAD_CHAR_KEY_CHECK, PAD-1).
 
 // TestMySQLLongHold (LAG-1 §3.1, §5 test 1): a hold that outlives the source sessions no
 // longer fails the run. Each gate site's first wait kills the run's idle source sessions:
@@ -144,7 +146,7 @@ func TestMySQLLongHold(t *testing.T) {
 			if tc.crash != "" {
 				e.killAt(t, tc.typ, orderJob, tc.crash, tc.nth)
 			}
-			e.src.SetMaxOpenConns(minSourceConnections)
+			e.src.SetMaxOpenConns(config.MinSourceConnections)
 			gate := newKillingGate(t, e, "orders")
 			cfg := e.config(t, job(t, tc.typ, orderJob))
 			cfg.Lag = gate

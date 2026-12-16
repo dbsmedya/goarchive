@@ -1,15 +1,18 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/go-sql-driver/mysql"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/engine"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/logger"
@@ -24,7 +27,8 @@ func banners(doc *jobspec.Document, typ jobspec.Type, v jobspec.Verification, sk
 		out = append(out, "WARNING: --"+skipPolicyFlag+": preflight's policy checks are skipped (storage engines, "+
 			"permissions, triggers, foreign-key coverage, destination compatibility, packet size). The keys are still read "+
 			"from MySQL; a run still checks the job's log key and binding. A misspelled foreign_key column fails as a "+
-			"statement-caps error instead of RELATION_KEY_CHECK.")
+			"statement-caps error instead of RELATION_KEY_CHECK. A relation that pairs a CHAR with a VARCHAR column is "+
+			"still refused by RELATION_KEY_CHECK.")
 	}
 	if forceTriggers && typ != jobspec.CopyOnly { // copy-only deletes nothing
 		out = append(out, "WARNING: --force-triggers: DELETE triggers on source tables are accepted; every delete fires them.")
@@ -63,6 +67,28 @@ func emitBanners(log *logger.Logger, stderr io.Writer, bs []string) {
 	}
 }
 
+// emitStart writes a command's start entry msg, with job_type and the binary's version, where the
+// logging setup puts it (FLD-0 spec §3.1, §3.3), then its banners (emitBanners). run is a run's
+// start; validate and dry-run pass it false. A file log always has the entry, past the level filter
+// and never on the tee: it says which binary wrote the bytes that follow. On a console log validate
+// and dry-run write none, and a run's entry follows the level, except under --progress: on a JSON
+// console the entry stands in for the start line and is written past the level (console spec §3.2
+// C); on a text console the start line (printStart, the caller's) stands in, and there is no entry.
+func emitStart(log *logger.Logger, stderr io.Writer, bs []string, msg string, typ jobspec.Type, progress, run bool) {
+	fields := []any{"job_type", string(typ), "version", Version}
+	switch {
+	case log.File() != "":
+		log.Always().Infow(msg, fields...)
+	case !run:
+	case progress && log.ConsoleJSON():
+		log.Always().Infow(msg, fields...)
+	case progress:
+	default:
+		log.Infow(msg, fields...)
+	}
+	emitBanners(log, stderr, bs)
+}
+
 // printStart is a run's start line (spec §3.5), with the log file when there is one.
 func printStart(w io.Writer, name string, typ jobspec.Type, logFile string) {
 	_, _ = fmt.Fprintf(w, "Job %s (%s): starting.", name, typ)
@@ -84,10 +110,14 @@ func status(rep *engine.Report, err error) string {
 }
 
 // printReport prints the closing block (spec §3.5): the status and the duration, the roots,
-// then the counts as a table, one row per table in copy order, one column per kind of count.
-func printReport(w io.Writer, name string, typ jobspec.Type, order []string, rep *engine.Report, err error) {
+// then the counts as a table, one row per table in copy order, one column per kind of count. changes
+// is the runtime-changes line (runtimeChanges), listed under roots, and empty when nothing was accepted.
+func printReport(w io.Writer, name string, typ jobspec.Type, order []string, rep *engine.Report, err error, changes string) {
 	_, _ = fmt.Fprintf(w, "Job %s (%s): %s in %.3fs\n", name, typ, status(rep, err), rep.Elapsed.Seconds())
 	_, _ = fmt.Fprintf(w, "  roots: %d in %d %s\n", rep.Roots, rep.Batches, plural(rep.Batches, "batch", "batches"))
+	if changes != "" {
+		_, _ = fmt.Fprintf(w, "  runtime changes: %s\n", changes)
+	}
 	if rep.Recovered > 0 {
 		_, _ = fmt.Fprintf(w, "  recovered: %d logged roots finished by replay\n", rep.Recovered)
 	}
@@ -163,16 +193,79 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// logOutcome writes a run's last log entry: how the run ended, with the report's counts when
-// the engine returned one (GH #5). The closing block reaches stdout only with --progress, so
+// heldStatementTimeoutText is spec §4.7's message for a statement MySQL ended with error 3781: a
+// session that a Group Replication fence held (BEFORE_ON_PRIMARY_FAILOVER on a newly elected
+// primary, which has a backlog to apply) waited past its wait_timeout.
+const heldStatementTimeoutText = "the server held a statement of this run while a newly elected Group Replication primary applied its backlog, " +
+	"and the session's wait_timeout passed first (MySQL error 3781). The statement did not run. " +
+	"Run again when the primary is writable; the next run recovers what the log holds."
+
+// heldBeforeTimeoutText is spec §4.7's message for a statement MySQL ended with error 3797 (rev 5.3): the same
+// hold, when the session's group_replication_consistency is BEFORE or BEFORE_AND_AFTER. It is not the 3781
+// message because 3797 is not only a failover's error: a BEFORE read on a secondary whose applier is behind ends
+// with it too. So the text says what the server waited for, names both cases, does not say which it was, and says
+// that the value is the server's or the account's, since goarchive never sets it. That the statement did not run
+// is the mechanism's: the wait comes before the statement executes.
+const heldBeforeTimeoutText = "the server made a statement of this run wait until this member had applied the group's earlier transactions, " +
+	"and the wait ended first (MySQL error 3797). The statement did not run. " +
+	"Sessions whose group_replication_consistency is BEFORE or BEFORE_AND_AFTER wait this way, on a newly elected primary " +
+	"that is applying its backlog and on a secondary whose applier is behind, for at most the session's wait_timeout. " +
+	"GoArchive does not set either value: it is the server's or the account's setting. " +
+	"Run again when the member has caught up; the next run recovers what the log holds."
+
+// heldStatementTimeout returns the named stop of the MySQL error that ends a statement a Group Replication
+// fence held: heldStatementTimeoutText for error 3781 and heldBeforeTimeoutText for error 3797, found in
+// err's chain by the error's number alone. It returns "" otherwise (a cancelled context, another error number
+// or a text that merely says one of them). Whichever statement returned the error counts: a preflight read, a
+// recovery statement, a batch statement or the start of a transaction. It is applied where a failure is
+// printed, before an aggregate drops the chain (validate's line for a job, the run's closing entry, the
+// command's diagnostic).
+func heldStatementTimeout(err error) string {
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) {
+		return ""
+	}
+	switch me.Number {
+	case 3781:
+		return heldStatementTimeoutText
+	case 3797:
+		return heldBeforeTimeoutText
+	}
+	return ""
+}
+
+// failureText is how a failed run's or job's error is printed: the named stop for error 3781 or 3797, the
+// error's own text for everything else, followed for error 3024 by the configured max_execution_time
+// (executionTimeout, MXE-1). The exit code is the caller's and does not change.
+func failureText(err error) string {
+	if text := heldStatementTimeout(err); text != "" {
+		return text
+	}
+	return err.Error() + executionTimeout(err)
+}
+
+// failureLine keeps the statement's own error beside a named stop on a plain text line.
+func failureLine(err error) string {
+	if stop := heldStatementTimeout(err); stop != "" {
+		return stop + " Cause: " + err.Error()
+	}
+	return failureText(err)
+}
+
+// logOutcome writes a run's last log entry: how the run ended, with the binary's version (FLD-0)
+// and the report's counts when the engine returned one (GH #5). The closing block reaches stdout only with --progress, so
 // without this a log file, under file_only too, would end at the last batch, and a failed run
 // would leave no entry; 2.x logged "Archive complete" for the same reason. A failure is logged
 // at error level without the stack trace the logger attaches there. A file log's closing entry
 // is FileOnly: the closing block and the failure summary carry the outcome to the console
 // (spec §3.3). always writes it past the level filter: under --progress on a JSON console log
-// the entry is the closing block.
-func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err error, always bool) {
-	fields := []any{"job_type", string(typ)}
+// the entry is the closing block. changes is the runtime-changes line, the closing block's too, carried
+// as a field when the run accepted a change.
+func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err error, always bool, changes string) {
+	fields := []any{"job_type", string(typ), "version", Version}
+	if changes != "" {
+		fields = append(fields, "runtime_changes", changes)
+	}
 	if rep != nil {
 		fields = append(fields, "roots", rep.Roots, "batches", rep.Batches)
 		if rep.Recovered > 0 {
@@ -206,7 +299,12 @@ func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err er
 	}
 	switch {
 	case err != nil:
-		fields = append(fields, "error", err.Error())
+		// The named stop for error 3781, or error 3024 with its configured budget, reads as the error; the
+		// statement's own error is kept in "cause".
+		fields = append(fields, "error", failureText(err))
+		if failureText(err) != err.Error() {
+			fields = append(fields, "cause", err.Error())
+		}
 		out.Desugar().WithOptions(zap.AddStacktrace(zapcore.FatalLevel)).Sugar().Errorw("Run failed", fields...)
 	case rep != nil && rep.Stopped:
 		out.Infow("Run stopped before the end of the where range: run the job again to continue", fields...)
@@ -217,11 +315,11 @@ func logOutcome(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err er
 
 // endRun logs how a run ended (logOutcome). p is the value recovered from a panic, nil if
 // the run returned: a panicking run has no error and no report yet, so the panic is its error.
-func endRun(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err error, p any, always bool) {
+func endRun(log *logger.Logger, typ jobspec.Type, rep *engine.Report, err error, p any, always bool, changes string) {
 	if p != nil {
 		err = fmt.Errorf("panic: %v", p)
 	}
-	logOutcome(log, typ, rep, err, always)
+	logOutcome(log, typ, rep, err, always, changes)
 }
 
 func sortedKeys[K interface{ ~string | ~uint16 }, V any](m map[K]V) []K {
@@ -234,6 +332,24 @@ func sortedKeys[K interface{ ~string | ~uint16 }, V any](m map[K]V) []K {
 }
 
 // printCaps prints the effective statement caps (spec §4.3, M6-5).
+// printGroupReport prints spec §4.7's Group Replication block, and nothing for a pair with no
+// group in it. It reports whether it printed.
+func printGroupReport(w io.Writer, res *preflight.Result, proc config.ProcessingConfig) bool {
+	block := res.GroupReport(proc)
+	if block == "" {
+		return false
+	}
+	_, _ = fmt.Fprintln(w, block)
+	return true
+}
+
+// printValidation is what validate prints for a job that passed: the Group Replication block
+// when there is one, then the statement caps.
+func printValidation(w io.Writer, res *preflight.Result, proc config.ProcessingConfig) {
+	printGroupReport(w, res, proc)
+	printCaps(w, res.Caps)
+}
+
 func printCaps(w io.Writer, caps []preflight.Cap) {
 	_, _ = fmt.Fprintln(w, "Statement caps (key tuples per statement):")
 	for _, c := range caps {
@@ -319,8 +435,13 @@ func printExplanation(w io.Writer, name string, typ jobspec.Type, file string, d
 			p("    %s  channels: %s\n", sv.Addr(), describeChannels(sv.Channels))
 		}
 	}
+	line, _ := controlReport(doc, spec, name)
+	p("  %s\n", line)
 	p("\n")
 
+	if printGroupReport(w, ex.Preflight, proc) {
+		p("\n")
+	}
 	printCaps(w, ex.Preflight.Caps)
 	p("\n")
 

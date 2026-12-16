@@ -1,7 +1,7 @@
 # GoArchive — Archive MySQL Rows Across Single or Multiple Relational Tables, with Parent and Child Rows
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-blue)](docs/README_LIMITATIONS.md#environment)
-[![MySQL](https://img.shields.io/badge/MySQL-8.0.40+-orange)](docs/README_LIMITATIONS.md#environment)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-blue)](docs/README_OPERATIONS.md#supported-versions)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0.40+-orange)](docs/README_OPERATIONS.md#supported-versions)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **GoArchive respects foreign key constraints and ORM relations. Archive, copy, or purge a parent row together with every child row that depends on it — in dependency order, verified before anything is deleted.**
@@ -26,28 +26,30 @@ GoArchive takes a declared parent-child relation tree, discovers every dependent
 
 ## GoArchive vs pt-archiver
 
-[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html) is the mature, widely-adopted standard for MySQL archiving. The table below is the comparison — weigh it before choosing.
+[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html) is a well-known tool for archiving MySQL tables, one table per run. GoArchive archives a parent table together with its child tables.
 
 | | GoArchive | pt-archiver |
 |---|---|---|
-| Parent-child-aware multi-table archiving | ✅ Archives a root and its full child subgraph in dependency order | Requires custom orchestration / plugins |
-| Dependency ordering | automatic, from the declared relation tree | manual, via plugin |
-| Verify copy before delete | ✅ SHA256 (default) or count | ❌ |
-| Inspect INSERT conversion / truncation warnings before source deletion | ✅ [checked after every application-data INSERT](docs/README_OPERATIONS.md#insert-diagnostics-and-subdivision) | No built-in check in reviewed [v3.7.1 source](https://github.com/percona/percona-toolkit/blob/v3.7.1/bin/pt-archiver) |
-| Crash recovery / resume | ✅ a per-root log; interrupted roots are finished at the next start | ❌ |
-| Protection against overlapping runs | ✅ a job lock on the destination and a `GET_LOCK` on every tree table on the source, checked before every commit, and a guard that refuses a run over a stopped job's unfinished work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking)) | `--pid` file on one host only; no server-side lock and no record of an interrupted run in reviewed [v3.7.1 source](https://github.com/percona/percona-toolkit/blob/v3.7.1/bin/pt-archiver) |
-| Foreign key coverage check | ✅ blocks uncovered FKs | ❌ |
-| Composite primary keys | ✅ root and child, with composite foreign keys | ✅ |
-| Non-integer primary keys | ✅ root and child (string, UUID, DECIMAL, temporal); FLOAT/DOUBLE, ENUM/SET and BIT keys are refused | ✅ |
-| File / CSV output, `LOAD DATA INFILE` | ❌ | ✅ |
-| MyISAM sources / MySQL 5.x (EOL) | Unsupported; no support planned | ✅ |
-| Batched write mechanisms | Parameterized multi-row INSERT / chunked `DELETE … WHERE (key) IN (...)` | `LOAD DATA LOCAL INFILE` / range DELETE |
-| PXC flow control | ❌ | ✅ |
-| Extensibility | ❌ | ✅ 9 plugin hooks |
+| Parent and child tables in one job | **Yes**: parents are copied first, children are deleted first | **No**: needs a plugin or your own scripts |
+| Foreign key check before the run | **Yes**: refuses to start if [a foreign key is not covered](docs/README_VALIDATION.md#fk_coverage_check) | **No** |
+| Verify the copy before deleting | **Yes**: SHA256 (default) or row count | **No** |
+| Check for truncated or converted values before deleting | **Yes**: [after every INSERT of your data](docs/README_OPERATIONS.md#insert-diagnostics-and-subdivision) | **No** |
+| Recovery after an interrupted run | **Yes**: the next start finishes the interrupted rows | **No**: keeps no record of the run |
+| Protection against overlapping runs | **Yes**: [locks on the MySQL servers](docs/README_OPERATIONS.md#concurrency-and-locking), from any host | **Partly**: `--pid` file, on one host |
+| Change settings during a run | **Yes**: batch sizes, sleeps and replication limits, [over a private Unix socket](docs/README_RUNTIME_CONTROL.md#runtime-control) | **No**: options are read once at start |
+| Wait for lagging replicas | **Yes** | **Yes**: `--check-replica-lag` |
+| Group Replication | **Yes**: [checks the members and handles a failover](docs/README_GROUP_REPLICATION.md) | **No** |
+| PXC flow control | **No** | **Yes**: `--max-flow-ctl` |
+| File or CSV output | **No**, not planned (see below) | **Yes**: `--file` |
+| `LOAD DATA` | **No**, not planned (see below) | **Yes**: `--bulk-insert` |
+| MyISAM tables, MySQL 5.x (EOL) | **No**, not planned | **Yes** |
+| Plugins | **No** | **Yes**: 9 hooks |
 
-This comparison covers the reviewed pt-archiver v3.7.1 source linked above. GoArchive's
-[verification policy](docs/README_CONFIGURATION.md#verification) defines the narrow
-conversion-warning override. Like pt-archiver, every GoArchive run starts at the beginning of its `where` range, so a row that becomes eligible later is found by the next run. While GoArchive handles a root, the rows of its tree must not change ([the run contract](docs/README_LIMITATIONS.md#no-ddl-and-no-concurrent-writes-during-a-run-contract)).
+The pt-archiver column describes [v3.7.2](https://github.com/percona/percona-toolkit/blob/v3.7.2/bin/pt-archiver).
+
+**Why no file output or `LOAD DATA`?** GoArchive deletes source rows only after their copy is committed in InnoDB on the destination. A file cannot be part of that transaction, and `LOAD DATA LOCAL` turns bad values into warnings and continues. If you need a file, export it from the destination with `mysqldump` after the archive job is complete.
+
+GoArchive's [verification policy](docs/README_CONFIGURATION.md#verification) defines the narrow conversion-warning override. Like pt-archiver, every GoArchive run starts at the beginning of its `where` range, so a row that becomes eligible later is found by the next run. While GoArchive handles a root, the rows of its tree must not change ([the run contract](docs/README_LIMITATIONS.md#no-ddl-and-no-concurrent-writes-during-a-run-contract)).
 
 ## Is GoArchive right for your schema?
 
@@ -63,7 +65,7 @@ Archiving is a custom-coded headache that developers end up building from scratc
 
 We got tired of reinventing the wheel and worrying about data integrity every time a table got too big. So we built GoArchive.
 
-While legendary tools like pt-archiver are excellent for offloading single tables, they often fall short in complex ecosystems because they lack an inherent awareness of deep foreign key hierarchies. If you’ve ever looked at the MySQL Sakila sample database, you know that real-world relationships are rarely linear.
+While well-known tools like pt-archiver work well for offloading single tables, they often fall short in complex ecosystems because they lack an inherent awareness of deep foreign key hierarchies. If you’ve ever looked at the MySQL Sakila sample database, you know that real-world relationships are rarely linear.
 
 <img src="tests/sakila-EE.png" width="50%" alt="Sakila sample database ERD showing nested foreign key relationships between customer, rental, payment, film, and inventory tables">
 
@@ -104,11 +106,14 @@ Complete end-to-end archive, purge, and copy-only workflows:
 - **Crash recovery** - Each batch's roots are logged in MySQL with their status; the next start finishes the roots an interrupted run left, then the run begins again at the start of the `where` range
 - **Composite and non-integer keys** - String, UUID, DECIMAL and temporal keys, single-column or composite, at the root and at every child
 - **Batch processing without long locks** - Configurable batch sizes and delays
-- **Replication gating** - Holds the job while any monitored replica is lagging, stopped, or unreachable, across a fleet of replicas and all their channels, then resumes the same run once they recover
+- **Group Replication** - Single-primary groups as the source or the destination: a job on an `ONLINE` member is recorded under the group's name, so a failover needs no re-bind; an archive or purge on a read-only source, and any job on a `super_read_only` destination, are refused before anything moves; every source and destination session is fenced against a newly elected primary's backlog; and the replication gate judges a server listed as `type: group` by what its group reports ([Group Replication](docs/README_GROUP_REPLICATION.md))
+- **Replication gating** - Holds the job while any monitored replica is lagging, stopped, or unreachable, across a fleet of replicas and all their channels. The run resumes when they recover unless a [stop ends the hold](docs/README_OPERATIONS.md#what-you-see-while-it-holds)
 - **No overlapping runs** - Advisory locks on the source tables and the job, and a guard on stopped jobs' unfinished work, refuse any run on the same source data whose tables overlap a running job's, or those of a job that has not finished its work ([Concurrency and locking](docs/README_OPERATIONS.md#concurrency-and-locking))
 - **Dry-run mode** - Runs preflight, counts the rows the `where` range matches (a read of the whole range on the source), reads the first batch of root keys and shows MySQL's plan for the root fetch and each table's discovery query; takes no lock and writes nothing
 - **Copy-only mode** - Replicate a relational subgraph to another server without ever deleting from source; with `resume: true`, a rerun skips the roots the job already copied
 - **Graceful shutdown** - SIGTERM/SIGINT handling stops cleanly at a batch boundary
+- **Runtime control and status** - Opt in per job, and a run listens on a private Unix socket: ask it for its state, counters and replication verdicts as text or JSON, pause or stop it, and slow it down or bring it back while it works (batch sizes up to their configured values; sleeps and `check_interval`; the replication tolerance and the Group Replication queue bounds, above their configured values one step at a time). `goarchive control <socket-path> status` is the client, and the protocol is a documented, versioned contract, so a script or a collector needs no GoArchive binary ([Runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control))
+- **Login path support** - Keep credentials out of the job file with `login_path` (MySQL's `.mylogin.cnf`, written by `mysql_config_editor`) or `password_file` (one password per file), in `source`, `destination` and each `replication.servers` entry, so a job file can serve as a template ([Where the user and password come from](docs/README_CONFIGURATION.md#where-the-user-and-password-come-from))
 
 ## Quick Start
 
@@ -307,7 +312,10 @@ goarchive purge -c archiver.yaml --job purge_old_sessions
 | `internal/engine/` | The run loop for archive, purge and copy-only: startup, recovery, discovery, copy and verification, deletes |
 | `internal/tracking/` | The tracking schema, the job registry and binding, the per-job log |
 | `internal/database/` | Connection pools and their session settings |
-| `internal/replication/` | Replication gate on the library's replica status facts |
+| `internal/replication/` | Replication gate on the library's replica status and Group Replication facts |
+| `internal/control/` | A run's control socket: listener, protocol, commands and status |
+| `internal/controlpath/` | Where a run's control socket lives, and the checks on what is found there |
+| `internal/tuning/` | A run's runtime settings store: snapshots, ceilings and step rules |
 | `internal/lock/` | MySQL advisory locks |
 | `internal/logger/` | Structured logging with Zap |
 | `internal/types/` | Temporal column metadata and read contracts |
@@ -323,9 +331,9 @@ How to run every test layer: [tests/README.md](tests/README.md).
 
 ## Project Status
 
-- **Version**: `3.0.0` (**stable**)
-- **Stable release**: `3.0.0` — the current production line.
-- **2.x**: fixes only; new features land in 3.x.
+- **Version**: `3.1.0` (**stable**)
+- **Stable release**: `3.1.0` — the current production line.
+- **2.x**: no longer supported; upgrade to 3.x.
 - **Recommended for**: archival of cold MySQL data
 
 ### Planned
@@ -333,16 +341,14 @@ How to run every test layer: [tests/README.md](tests/README.md).
 - Archive to BigQuery
 - Observability: Prometheus metrics, OpenTelemetry traces, dashboards
 - Parallelism: multi-root-PK concurrent processing, pipelining copy/verify/delete
-- Admin API for runtime pause / resume / inspect
 - Multi-tenancy and horizontal scale
 - Adaptive rate limiting
 - Web based GUI
 
 ## Related tools
 
-- **[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html)** — the mature
-  single-table archiver whose one structural limit GoArchive exists to cover. See
-  [the comparison above](#goarchive-vs-pt-archiver).
+- **[pt-archiver](https://docs.percona.com/percona-toolkit/pt-archiver.html)** — a well-known
+  single-table archiver. See [the comparison above](#goarchive-vs-pt-archiver).
 - **MySQL native partitioning** — if the table is partitioned by date, exchanging a whole
   partition beats any row-by-row tool:
 

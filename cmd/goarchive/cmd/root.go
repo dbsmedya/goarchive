@@ -12,7 +12,7 @@ import (
 
 // Version information (set via ldflags at build time)
 var (
-	Version = "3.0.0"
+	Version = "3.1.0"
 	Commit  = "unknown"
 )
 
@@ -41,7 +41,9 @@ Features:
     destination transaction; deletes in chunks committed only on an exact
     row count
   - Crash recovery by replaying the job's log
-  - Replication lag gate before every delete
+  - Replication gate before every delete
+  - Group Replication as source or destination, with gate checks on members
+  - Runtime control via a local socket to inspect, pause, stop or tune a job
   - Verification by SHA256 (default), count, or none
 
 Exit codes: 0 done, 1 failed, 2 usage or configuration error, 3 stopped
@@ -67,11 +69,30 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "archiver.yaml",
 		"Path to configuration file")
 
-	// Logging overrides
-	rootCmd.PersistentFlags().StringVar(&logLevel, "log-level", "",
+	// Logging overrides. Each value is judged when the command line is parsed (CLI-1), so an
+	// unknown one is a usage error on every command, version and help included, and a bad value
+	// is not hidden by a good one after it. A flag not given means no override.
+	rootCmd.PersistentFlags().Var(&checkedString{p: &logLevel, check: config.ValidateLogLevel}, "log-level",
 		"Override log level (debug, info, warn, error)")
-	rootCmd.PersistentFlags().StringVar(&logFormat, "log-format", "",
+	rootCmd.PersistentFlags().Var(&checkedString{p: &logFormat, check: config.ValidateLogFormat}, "log-format",
 		"Override log format (json, text)")
+}
+
+// checkedString is a string flag whose every value is judged by check before it is stored.
+type checkedString struct {
+	p     *string
+	check func(string) error
+}
+
+func (v *checkedString) String() string { return *v.p }
+func (v *checkedString) Type() string   { return "string" }
+
+func (v *checkedString) Set(s string) error {
+	if err := v.check(s); err != nil {
+		return err
+	}
+	*v.p = s
+	return nil
 }
 
 // effectiveJobLogging resolves the logging config for a job run with

@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	dbsrepl "github.com/dbsmedya/dbsgomysql/pkg/replication"
 	"github.com/dbsmedya/dbsgomysql/pkg/validations"
 
 	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/database"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
+	"github.com/dbsmedya/goarchive/v3/internal/testestate"
 )
 
 // These tests run preflight's permission and visibility checks as real, least-privileged
@@ -61,6 +63,9 @@ func acctFixture(t *testing.T, name string) (src, dst *sql.DB, srcSchema, dstSch
 // acctOpen opens a pool on one test server as user, as goarchive opens its own.
 func acctOpen(t *testing.T, prefix, schema, user, pass string) *sql.DB {
 	t.Helper()
+	if prefix == "TEST_REPLICA" {
+		testestate.LockReplica(t)
+	}
 	host := os.Getenv(prefix + "_HOST")
 	port, _ := strconv.Atoi(os.Getenv(prefix + "_PORT"))
 	if host == "" || port == 0 {
@@ -69,7 +74,7 @@ func acctOpen(t *testing.T, prefix, schema, user, pass string) *sql.DB {
 	cfg := config.DatabaseConfig{Host: host, Port: port, User: user, Password: pass, Database: schema, TLS: "disable"}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +101,24 @@ func acctCreate(t *testing.T, prefix string, admin *sql.DB, suffix, schema strin
 	for _, g := range grants {
 		execAll(t, admin, strings.ReplaceAll(g, "{{A}}", account))
 	}
+	// A source account on a Group Replication member also needs the view (spec §4.2, GR C2): each
+	// of these accounts is meant to get past that read, and to be refused for what its test
+	// leaves out. TestMySQLAMissingGrantRefusesAMemberSource makes its account without it.
+	if prefix == "TEST_SOURCE" && isMember(t, admin) {
+		execAll(t, admin, "GRANT SELECT ON performance_schema.replication_group_members TO "+account)
+	}
 	return acctOpen(t, prefix, schema, user, pass)
+}
+
+// isMember reports whether the server behind db is configured for Group Replication: the plugin
+// is ACTIVE and a group name is set.
+func isMember(t *testing.T, db *sql.DB) bool {
+	t.Helper()
+	g, err := dbsrepl.NewInspector(db).GroupReplication(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g.PluginStatus == "ACTIVE" && g.GroupName != ""
 }
 
 // acctRole creates the role for suffix on the server behind admin with grants, {{R}}

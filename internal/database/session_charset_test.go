@@ -86,7 +86,7 @@ func TestEnsureSessionCharset(t *testing.T) {
 func TestWarningsConnectorChecksCharset(t *testing.T) {
 	narrowed := &fakeSession{values: []driver.Value{uint64(1024)},
 		charset: []driver.Value{[]byte("latin1"), []byte("latin1"), []byte("latin1"), []byte("latin1_swedish_ci")}}
-	c := warningsConnector{Connector: &fakeConnector{sessions: []*fakeSession{narrowed}}, addr: "db:3306"}
+	c := dataConnector(&fakeConnector{sessions: []*fakeSession{narrowed}}, "db:3306")
 	conn, err := c.Connect(context.Background())
 	var sce *SessionCharsetError
 	if conn != nil || !errors.As(err, &sce) {

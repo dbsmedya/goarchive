@@ -82,11 +82,11 @@ func TestEvaluate(t *testing.T) {
 			want:      []string{checkChannelNotFound},
 		},
 		{
-			name:      "6 sole configured name absent emits both",
+			name:      "6 sole configured name absent holds by the name alone",
 			snapshot:  []dbsrepl.ChannelStatus{ch("main", "Yes", "Yes", 0, true)},
 			selected:  []string{"typo"},
 			tolerance: 10,
-			want:      []string{checkChannelNotFound, dbsrepl.IDReplicationConfigured},
+			want:      []string{checkChannelNotFound},
 		},
 		{
 			name: "7 default channel selected, named one stopped and ignored",
@@ -141,15 +141,21 @@ func TestEvaluate(t *testing.T) {
 			want:      []string{dbsrepl.IDReplicationChannelsRunning},
 		},
 		{
-			name:      "12 every absent name, then the configured check",
+			name:      "12 every absent name, and nothing more: the server reports a channel",
 			snapshot:  []dbsrepl.ChannelStatus{ch("main", "Yes", "Yes", 0, true)},
 			selected:  []string{"x", "y"},
 			tolerance: 10,
 			want: []string{
 				checkChannelNotFound,
 				checkChannelNotFound,
-				dbsrepl.IDReplicationConfigured,
 			},
+		},
+		{
+			name:      "13 a server with no channel, a name selected: the name, then the configured check",
+			snapshot:  nil,
+			selected:  []string{"main"},
+			tolerance: 10,
+			want:      []string{checkChannelNotFound, dbsrepl.IDReplicationConfigured},
 		},
 	}
 
@@ -213,8 +219,8 @@ func TestEvaluateMissingNamesKeepSelectionOrder(t *testing.T) {
 
 	ps := evaluate(snapshot, []string{"x", "y"}, 10)
 
-	if len(ps) != 3 {
-		t.Fatalf("evaluate returned %d problems, want 3", len(ps))
+	if len(ps) != 2 {
+		t.Fatalf("evaluate returned %d problems, want 2", len(ps))
 	}
 	for i, want := range []string{"x", "y"} {
 		facts, ok := ps[i].facts.(channelNotFoundFacts)
@@ -224,6 +230,15 @@ func TestEvaluateMissingNamesKeepSelectionOrder(t *testing.T) {
 		if facts.configured != want {
 			t.Errorf("problem %d configured = %q, want %q", i, facts.configured, want)
 		}
+	}
+}
+
+// Case 6's line (FLD-1): the operator reads that the selected channel is not found and what the
+// server reports, and no sentence that the server has no channels, nor the Group Replication hint.
+func TestEvaluateMisnamedChannelLine(t *testing.T) {
+	ps := evaluate([]dbsrepl.ChannelStatus{ch("main", "Yes", "Yes", 0, true)}, []string{"typo"}, 10)
+	if got, want := renderProblems(ps, 10), "channel typo not found (server reports: main)"; got != want {
+		t.Errorf("line = %q, want %q", got, want)
 	}
 }
 

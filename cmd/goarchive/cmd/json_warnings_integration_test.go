@@ -32,6 +32,7 @@ func TestMySQLCountWarnings(t *testing.T) {
 		return string(b)
 	}
 	// validate and dry-run first: they change nothing, so archive still has rows to move.
+	start := map[string]string{"validate": "Validate starting", "dry-run": "Dry-run starting", "archive": "Run starting"}
 	for _, command := range []string{"validate", "dry-run", "archive"} {
 		t.Run(command, func(t *testing.T) {
 			before := len(logged())
@@ -42,6 +43,12 @@ func TestMySQLCountWarnings(t *testing.T) {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 			}
 			log := logged()[before:]
+			// The first entry each command appends says what wrote the bytes, past level error
+			// (FLD-0 spec §3.1, §3.3).
+			if recs := logRecords(t, log); len(recs) == 0 || recs[0]["msg"] != start[command] || recs[0]["level"] != "info" ||
+				recs[0]["version"] != Version {
+				t.Errorf("this run's log does not begin with %q at info with version %q:\n%s", start[command], Version, log)
+			}
 			for _, w := range want {
 				if strings.Count(errOut, w) != 1 {
 					t.Errorf("stderr holds %q %d times, want once:\n%s", w, strings.Count(errOut, w), errOut)

@@ -8,22 +8,27 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
+	"github.com/dbsmedya/goarchive/v3/internal/logger"
 )
 
 // nonStrict replaces e's destination pool with one whose sessions run without the strict
 // modes, so a conversion is a warning on the INSERT instead of an error. params are
 // server globals the test emulates. A session at max_error_count 0 comes from rawDest, as
-// goarchive's pool would raise it.
+// goarchive's pool would raise it. Either pool keeps the destination's own PAD bit (PAD-1).
 func (e env) nonStrict(t *testing.T, params map[string]string) env {
 	t.Helper()
-	p := map[string]string{"sql_mode": "''"}
+	p := map[string]string{"sql_mode": withOwnPad(t, e.dst, "''")}
 	for k, v := range params {
 		p[k] = v
 	}
@@ -259,6 +264,65 @@ func TestMySQLInsertDiagnosticsRetention(t *testing.T) {
 			}
 			if got := count(t, e.dst, "SELECT COUNT(*) FROM r WHERE a = 127"); got != 2 {
 				t.Errorf("destination rows with a = 127: %d, want 2", got)
+			}
+		})
+	}
+}
+
+// TestMySQLCopyRollbackOnLateSubInsertFailure (L2, U4b): a batch whose rows the copy cuts into several INSERTs is
+// still one destination transaction. The source's r holds four roots, two per batch; the destination's n is TINYINT
+// in a non-strict session, so root 3's 999 is a 1264 accepted under verification none; the destination already holds
+// root 4, so its INSERT is a 1062; SkipPolicy, as preflight refuses the type change. The writer packet the planner
+// sizes by is lowered to 64 bytes (testWriterPacket): one row of three integers sends a 42-byte EXECUTE and two 72, so
+// each row is its own INSERT. Batch 1 is committed, logged and deleted. Batch 2's first INSERT writes root 3 with its
+// conversion and its second meets the duplicate: the batch fails with the 1062 under one engine prefix, root 3's row
+// and conversion roll back with it, nothing of it is logged and its source rows stay.
+// Pair: with the 64-byte writer, the conversion of root 3 was observed (its INSERT ran and its diagnostics were read
+// before the 1062); without it, the batch's two rows are one INSERT that the 1062 refuses whole and no conversion is
+// observed, as before L2. Every other assertion holds on both sides: what proves the split is the observation.
+func TestMySQLCopyRollbackOnLateSubInsertFailure(t *testing.T) {
+	for _, split := range []bool{true, false} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			e := newEnv(t, "latesub")
+			execAll(t, e.src, "CREATE TABLE r (id BIGINT NOT NULL PRIMARY KEY, n INT NOT NULL, m INT NOT NULL) ENGINE=InnoDB",
+				"INSERT INTO r VALUES (1, 1, 1), (2, 2, 2), (3, 999, 3), (4, 4, 4)")
+			execAll(t, e.dst, "CREATE TABLE r (id BIGINT NOT NULL PRIMARY KEY, n TINYINT NOT NULL, m INT NOT NULL) ENGINE=InnoDB",
+				"INSERT INTO r VALUES (4, 4, 4)")
+			e = e.nonStrict(t, nil)
+			cfg := e.config(t, job(t, jobspec.Archive, "\n    root_table: r\n    primary_key: id\n    where: \"1=1\"\n"))
+			cfg.Verification, cfg.SkipPolicy = jobspec.VerifyNone, true
+			if split {
+				cfg.testWriterPacket = 64
+			}
+			core, logs := observer.New(zapcore.DebugLevel)
+			cfg.Logger = &logger.Logger{SugaredLogger: zap.New(core).Sugar()}
+			rep, err := e.run(t, cfg)
+
+			de := wantErr[*DuplicateError](t, err)
+			if de.Table != "r" || de.Key != "4" {
+				t.Errorf("DuplicateError = %+v, want r's root 4", *de)
+			}
+			if msg := err.Error(); !strings.HasPrefix(msg, "engine: batch 2: ") || strings.Count(msg, "engine: ") != 1 {
+				t.Errorf("error %q: want batch 2's, under one engine prefix", msg)
+			}
+			if got := texts(t, e.dst, "SELECT id FROM r ORDER BY id"); !slices.Equal(got, []string{"1", "2", "4"}) {
+				t.Errorf("destination r = %v, want batch 1's 1, 2 and the seeded 4: batch 2 rolled back", got)
+			}
+			if got := texts(t, e.src, "SELECT id FROM r ORDER BY id"); !slices.Equal(got, []string{"3", "4"}) {
+				t.Errorf("source r = %v, want batch 2's 3, 4 kept", got)
+			}
+			if st := statuses(t, e.dst, e.dstSchema); len(st) != 1 || st[2] != 2 {
+				t.Errorf("log = %v, want batch 1's 2 completed and nothing of batch 2", st)
+			}
+			if rep == nil || len(rep.Conversions) != 0 {
+				t.Errorf("Report = %+v, want no conversions: root 3's rolled back", rep)
+			}
+			observed := logs.FilterMessage("Observed accepted conversion warnings (uncommitted)").All()
+			if split && (len(observed) != 1 || observed[0].ContextMap()["table"] != "r") {
+				t.Errorf("observed conversions = %v, want root 3's on r: its own INSERT ran before the 1062", observed)
+			}
+			if !split && len(observed) != 0 {
+				t.Errorf("observed conversions = %v, want none: one INSERT, refused whole", observed)
 			}
 		})
 	}

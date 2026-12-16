@@ -14,6 +14,12 @@ type Config struct {
 	Processing  ProcessingConfig  `yaml:"processing"`
 	Safety      SafetyConfig      `yaml:"safety"`
 	Logging     LoggingConfig     `yaml:"logging"`
+	Control     ControlConfig     `yaml:"control"`
+
+	// loginPathFailed holds the blocks ("source", "replication.servers[0]") whose login_path
+	// ResolveCredentials refused: their missing user is that refusal's, so validation adds no
+	// second "user is required" (LGP-1).
+	loginPathFailed map[string]bool
 }
 
 // DatabaseConfig represents a MySQL database connection configuration.
@@ -22,7 +28,12 @@ type DatabaseConfig struct {
 	Port     int    `yaml:"port"`
 	User     string `yaml:"user"`
 	Password string `yaml:"password"`
-	Database string `yaml:"database"`
+	// LoginPath and PasswordFile give User and Password from files outside the job file: the
+	// login path of MySQL's login file, or the password from a file beside a written User.
+	// ResolveCredentials reads them when the file loads (LGP-1).
+	LoginPath    string `yaml:"login_path"`
+	PasswordFile string `yaml:"password_file"`
+	Database     string `yaml:"database"`
 	// JobSchema is the schema holding GoArchive's tracking tables
 	// (archiver_job, archiver_job_log_<id>, goarchive_meta). Only the
 	// destination's is used. Empty (default) resolves to
@@ -31,29 +42,45 @@ type DatabaseConfig struct {
 	TLS                string `yaml:"tls"` // disable, preferred, skip-verify, required
 	MaxConnections     int    `yaml:"max_connections"`
 	MaxIdleConnections int    `yaml:"max_idle_connections"`
+	// MaxExecutionTime is the endpoint's session max_execution_time in milliseconds (MXE-1): the
+	// budget MySQL gives each eligible read-only SELECT. 0, the default, is no limit, whatever the
+	// server's global. BuildDSN pins it on every connection the endpoint's pools open. Signed, so
+	// that validateDatabase can name −1 and a value above MySQL's 4294967295 itself.
+	MaxExecutionTime int64 `yaml:"max_execution_time"`
 }
+
+// maxExecutionTimeLimit is MySQL's largest max_execution_time, in milliseconds.
+const maxExecutionTimeLimit = 4294967295
 
 // ReplicationConfig configures the replication gate: the fleet of replicas to
 // monitor and the tolerance, cadence and cache lifetime applied to them.
 type ReplicationConfig struct {
-	Enabled                   bool                      `yaml:"enabled"`
-	SecondsBehindSourceWithin int                       `yaml:"seconds_behind_source_within"`
+	Enabled                   bool `yaml:"enabled"`
+	SecondsBehindSourceWithin int  `yaml:"seconds_behind_source_within"`
+	// GroupApplierQueueWithin and GroupCertifierQueueWithin bound the transactions a Group Replication
+	// member may have queued: they are required, with no default, when a server of type group is listed
+	// (spec §4.1). They are pointers because an absent bound is not the bound 0, which tolerates no queue.
+	GroupApplierQueueWithin   *int                      `yaml:"group_applier_queue_within"`
+	GroupCertifierQueueWithin *int                      `yaml:"group_certifier_queue_within"`
 	CheckInterval             int                       `yaml:"check_interval"`
 	CacheTTL                  int                       `yaml:"cache_ttl"`
 	Servers                   []ReplicationServerConfig `yaml:"servers"`
 }
 
-// ReplicationServerConfig is one monitored replica. Channels selects which
-// replication channels are gated: an empty slice means all channels, while a
-// slice containing "" means the default (unnamed) channel only.
+// ReplicationServerConfig is one monitored server. Type is async (the default) or group. Channels selects which
+// replication channels of an asynchronous server are gated: an empty slice means all channels, while a
+// slice containing "" means the default (unnamed) channel only. A group server takes no channels.
 type ReplicationServerConfig struct {
-	Host     string   `yaml:"host"`
-	Port     int      `yaml:"port"`
-	User     string   `yaml:"user"`
-	Password string   `yaml:"password"`
-	TLS      string   `yaml:"tls"`
-	Type     string   `yaml:"type"`
-	Channels []string `yaml:"channels"`
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	User     string `yaml:"user"`
+	Password string `yaml:"password"`
+	// LoginPath and PasswordFile are DatabaseConfig's (LGP-1).
+	LoginPath    string   `yaml:"login_path"`
+	PasswordFile string   `yaml:"password_file"`
+	TLS          string   `yaml:"tls"`
+	Type         string   `yaml:"type"`
+	Channels     []string `yaml:"channels"`
 }
 
 // Addr returns the IPv6-safe "host:port" identity used in logs and pairing.
@@ -104,6 +131,37 @@ type ProcessingConfig struct {
 	// this file exists, processing pauses and re-checks every second until the
 	// file is removed. Empty (default) disables the pause switch.
 	SentinelFile string `yaml:"sentinel_file"`
+}
+
+// ControlConfig is the control block (TEL-1, spec §4.1): whether a run listens on its control
+// socket, and the directory of the socket. It is off by default, and nothing but the file turns it
+// on: there is no flag and no environment variable.
+type ControlConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// SocketDir is an absolute path. Empty means <home>/.goarchive/run, where <home> is the home
+	// directory the system's user database records for the run's effective user.
+	SocketDir string `yaml:"socket_dir"`
+}
+
+// ControlOverrides is the per-job control block. Pointer fields distinguish "not set, inherit
+// global" (nil) from an explicit value, so a job can switch control off under a global true.
+type ControlOverrides struct {
+	Enabled   *bool   `yaml:"enabled,omitempty"`
+	SocketDir *string `yaml:"socket_dir,omitempty"`
+}
+
+// Apply merges the job's overrides over global, field by field.
+func (o *ControlOverrides) Apply(global ControlConfig) ControlConfig {
+	if o == nil {
+		return global
+	}
+	if o.Enabled != nil {
+		global.Enabled = *o.Enabled
+	}
+	if o.SocketDir != nil {
+		global.SocketDir = *o.SocketDir
+	}
+	return global
 }
 
 // SafetyConfig represents safety settings for archive operations.

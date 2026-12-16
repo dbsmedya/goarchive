@@ -34,59 +34,42 @@ The current version is the `Makefile`'s `RELEASE_VERSION` (see *Versioning* belo
 ### Versioning (read before bumping the version)
 
 From 3.0 the version is SemVer with no edition suffix (`MAJOR.MINOR.PATCH`); a prerelease adds `-alpha.N`,
-`-beta.N` or `-RC.N` (2.x versions carry `-community`). A bump MUST update all four sites:
-
-| Location | What it controls |
-|----------|------------------|
-| `Makefile` → `RELEASE_VERSION` | The version stamped into an untagged build. **The one most often missed.** |
-| `cmd/goarchive/cmd/root.go` → `Version` | The default constant, overridden by `-ldflags` at build time |
-| `README.md` (the **Version** line) | User-facing docs |
-| `README.md` (the **Stable release** line) | Equals `RELEASE_VERSION` for a stable version; during a prerelease series it keeps naming the previous stable release and is not compared |
-
-`TestVersionSitesMatchReleaseVersion` (`tests/harness/version_drift_test.go`) fails `make check`
-when a site differs from `RELEASE_VERSION`, or when the release version appears in any other
-tracked file. Cite a release elsewhere by its bare number; an exception needs an allow-list
-entry in that test, approved by the operator. `cmd/goarchive/cmd/version_test.go`'s `1.2.3` is a
-fixture, not the project version.
+`-beta.N` or `-RC.N` (2.x versions carry `-community`). A bump updates four sites, listed with the release
+procedure in `.ayder/RELEASING.md`. `TestVersionSitesMatchReleaseVersion`
+(`tests/harness/version_drift_test.go`) fails `make check` when a site differs from the `Makefile`'s
+`RELEASE_VERSION`, **or when the release version appears in any other tracked file**: cite a release
+elsewhere by its bare number; an exception needs an allow-list entry in that test, approved by the
+operator. `cmd/goarchive/cmd/version_test.go`'s `1.2.3` is a fixture, not the project version.
 
 **Releases are automatic and irreversible:** `release.yml` publishes on any pushed `v*` tag, and
-no tests run on a tag. The gate is the PR that contains the bump, and nothing lands after it
-passes. **Agents never create tags or releases; the operator does.** The release procedure
-(tagging, version resolution, artifact checks, release notes) is `.ayder/RELEASING.md`.
+no tests run on a tag. **Agents never create tags or releases; the operator does.**
 
 ### Release lines
 
-- **2.x is fixes only** (`../goarchive`): no features, refactors, tracking-schema changes or
-  config breaks. Features go to 3.0. Placement is decided in the roadmaps,
-  `../goarchive/.ayder/roadmaps/roadmap_v2.x-community.md` and `roadmap_v3.md` (numbered design
-  decisions in its §2; cite them rather than restating them).
+- **2.x is no longer supported** (operator, 2026-12-05): no 2.x checks, ports or releases. Its branch
+  `release/2.2` and checkout `../goarchive-v2` stay as they are, and this checkout never modifies them.
+  The numbered design decisions are in `../goarchive/.ayder/roadmaps/roadmap_v3.md` §2; cite them
+  rather than restating them.
 - **Port the test, not the patch.** A fix lands as a `test` commit, then a `fix` commit, never
   squashed. Moving a fix between lines cherry-picks the test and re-implements the fix. Never
   merge between lines.
 
-### The 3.0 line (this checkout)
+### The 3.1 line (this checkout)
 
-- This checkout is branch `v3`, the 3.0 line. `../goarchive` is the 2.x line: never modify it
-  from here.
+- This checkout is branch `dev/goarchive-3.1`, the 3.1 line.
 - The approved design is `.ayder/superpowers_20261007/specs/2026-10-07-3.0-core-design.md`.
 - The test containers db1/db2/db3 are dedicated to this checkout (R55). Run nothing else on
   them while `make test-reset`, `e2e` or the gate runs, and ask the operator before a reset
   drops a schema that is not the suite's own.
-- **Branches and PRs.** 3.0 PRs target `v3` on origin; 2.x stays frozen on `main` until `v3` is
-  merged onto it by its own PR. The 3.0-alpha PR is the first.
-- **Merge order for every PR into `v3`:** work on a branch (a `test` commit, then a `fix`
-  commit) → the reviews and their fixes: Fable's or Sonnet's final review for behaviour changes,
-  then Codex's MR verdict → the checks the change needs on the final SHA, and only those
-  (`tests/README.md` → *Which checks a change needs*): `gate-agent` GREEN (`tests/AGENTS.md`;
-  re-measure the baselines when tests change), or a green gate carried from an earlier commit; a
-  green *Matrix verify* run (`verify/<sha7>`) and a green *Gate verify* run (`verify-gate/<sha7>`)
-  when that section's table asks for them (a product change needs Matrix verify; a release PR,
-  the one that folds the version bump, or a change to `gate-verify.yml` or `run-gate.sh` needs
-  Gate verify). The coordinating agent pushes each, for the final SHA only, reads its
-  summary and deletes the branch, and never re-runs a red run on its own (`tests/README.md` → *The
-  full matrix runs on GitHub*); a fix after the gate goes back to Codex as a re-review → the
-  operator's verdict → push, open the PR, CI → merge. A release folds its version bump into its
-  last PR; the operator tags.
+- **Development flow.** How a run is built, who does what, which checks run at which stage, the
+  branch and commit rules and what the last run taught are in `.ayder/PLAYBOOK.md`: read it before
+  starting work. It is rewritten after each run's retrospective. A run's own rulings are its
+  decision record under `.ayder/superpowers_<date>/decisions/`. Two rules hold whatever else
+  changes:
+  1. A pull request is opened only on the operator's word, and only for a finished prerelease's
+     branch (`dev/goarchive-3.1.<prerelease>` into `dev/goarchive-3.1`) or for the line's PR into
+     `main`. No other change gets one, a change to documents included.
+  2. Agents never create tags or releases.
 
 ## Build & guards
 
@@ -113,9 +96,11 @@ CLI (Cobra) → Config (internal/jobspec) → Preflight → Engine → Data Laye
 
 | Directory | Purpose |
 |-----------|---------|
-| `cmd/` | CLI command implementations (Cobra) |
-| `internal/config/` | The shared configuration blocks (source, destination, replication, processing, safety, logging) and their validation; `internal/jobspec` loads the file |
-| `internal/database/` | Database connection management, signal handling |
+| `cmd/` | CLI command implementations (Cobra), including `goarchive control`, the client of a run's control socket (`control.go`) |
+| `internal/config/` | The shared configuration blocks (source, destination, replication, processing, safety, logging, control) and their validation; `internal/jobspec` loads the file |
+| `internal/control/` | The runtime control socket of a run (TEL-1): the listener and its lifecycle, the lock and identity checks, the protocol, the command table, the status, the audit emitter. Imports neither `engine` nor `replication`: `cmd` adapts their types to its read interfaces |
+| `internal/controlpath/` | Where a run's control socket lives and whether a thing found there may be used: the path, the job-name and length rules, the judging of a directory and a socket. Imports nothing of goarchive, so the loader, the run and the client share one answer |
+| `internal/database/` | Database connection management, the session checks of every new connection (`max_error_count`, the character set, the failover fence G12), signal handling (`Shutdown`: two-phase stop, also requested from code) |
 | `internal/engine/` | 3.0 run engine: one run loop for archive, purge and copy-only; startup, recovery, discovery, copy and verification, deletes, INSERT diagnostics |
 | `internal/jobspec/` | 3.0 job model: strict config loading, job rules, the table tree and the `references` projection |
 | `internal/key/` | 3.0 key model: key definitions from MySQL facts, typed keys, key SQL shapes, statement cap |
@@ -124,7 +109,9 @@ CLI (Cobra) → Config (internal/jobspec) → Preflight → Engine → Data Laye
 | `internal/mermaidascii/` | ASCII diagram rendering for plan command |
 | `internal/preflight/` | 3.0 preflight: checks by job type over dbsgomysql facts, key definitions, statement caps |
 | `internal/replication/` | Replication lag gate over the library's replica status |
+| `internal/testestate/` | Test support, not production: what the integration suites of different packages share on one estate (the replica's lock, the base-state checks, the fence harness, whose sessions come from `OpenUnfenced`). Nothing in the binary imports it |
 | `internal/tracking/` | 3.0 tracking: the `3.0` schema label, the job registry and binding, the typed per-job log |
+| `internal/tuning/` | A run's runtime settings store: snapshots and revisions, the writer lock, the ceilings and the step rule of the tolerance and of the two group bounds, the bounded audit queue. Every run reads one; only the control server writes it |
 | `internal/types/` | Temporal column metadata and the temporal read contracts |
 
 SQL identifier quoting and validation now live in the **library**
@@ -167,6 +154,7 @@ Do not restate behavior here. When behavior changes, update the owning file belo
 | Privilege matrix, grant recipes, `PROCESS` requirement, provable-grant rule | `docs/README_PERMISSIONS.md` |
 | Every config block, option, default, precedence rule; logging config | `docs/README_CONFIGURATION.md` |
 | Commands/flags, tuning, pausing, crash recovery, resume gates | `docs/README_OPERATIONS.md` |
+| Group Replication: running a job on a group, what is supported, the members in the gate and their two bounds, the ProxySQL and MySQL Router examples, following a proxy's threshold during a run, grants | `docs/README_GROUP_REPLICATION.md` |
 | Hard constraints, model limits, operational cautions | `docs/README_LIMITATIONS.md` |
 | Tracking table DDL, DBA maintenance, safe-truncate rules | `docs/README_JOBS_SCHEMA.md` |
 | Removing duplicate rows with one job (keep the minimum primary key) | `docs/README_DUPLICATE_CLEANUP.md` |
@@ -174,67 +162,17 @@ Do not restate behavior here. When behavior changes, update the owning file belo
 | Moving from 2.x to 3.0: tracking tables, config and flag changes | `docs/README_UPGRADING_3_0.md` |
 | MySQL server behaviours that change how GoArchive binds keys (compatibility issues) | `docs/README_COMPAT.md` |
 | Character sets: the session pin, the supported and refused lists, converting a column | `docs/README_CHARSETS.md` |
+| Runtime control: enabling and the path, the protocol contract (version, grammar, actions, settings, reason words, `status-json` fields), when a change applies, the ceilings, the step rule of the tolerance and the group bounds, security | `docs/README_RUNTIME_CONTROL.md` (the `control:` block: `docs/README_CONFIGURATION.md`) |
 
 ### Where behavior lives in code
 
-The one thing `docs/` structurally cannot carry — internal symbols, for navigation.
+The one thing `docs/` structurally cannot carry is internal symbols, for navigation. Each package holds
+its own map, a `CLAUDE.md` beside its code, loaded when a file of that package is read: `cmd/goarchive/cmd`, `internal/config`, `internal/control`, `internal/controlpath`, `internal/database`, `internal/engine`, `internal/key`, `internal/lock`, `internal/logger`, `internal/preflight`, `internal/replication`, `internal/tracking`, `internal/tuning` and `internal/types`. The maps of the packages a run touched are brought up to date before its gate by the `symbol-mapping-agent` (`.claude/agents/symbol-mapping-agent.md`); a package the run did not touch needs no revision.
 
-| Behavior | Symbol |
-|----------|--------|
-| Schema-compatibility policy | `internal/preflight/destination.go` → `judgeSchema` |
-| Destination unique-index rule (deviation D3) | same file → `checkDestinationUniqueness` |
-| Per-diff-kind disposition, fail-closed `default`. It **parses** the library's `SpecDiff.A`/`.B` strings (types, `"true"`/`"false"`), so a change to their format in a dbsgomysql release changes goarchive policy | same file → `disposeDiff`, `typesCompatible` |
-| Destination key identity and the utf8mb3→utf8mb4 twin (R32) | same file → `checkDestinationKeys`, `twinCollation` |
-| Key-value binding per type, including the TIME compatibility path (`docs/README_COMPAT.md`, R46) | `internal/key/sql.go` → `Placeholder` |
-| The run loop and its in-memory cursor; phases per job type | `internal/engine/run.go` → `(*run).loop`, `(*run).batch` |
-| Log status writes, inside the transaction that does the work | `internal/engine/run.go` → `logDeleting`, `complete`; `internal/engine/copy.go` → `(*run).copy`, `logInsertError` (a root the log already holds: `internal/engine/errors.go` → `RecurringRootError`); `internal/tracking/log.go` → `(*Job).Insert`, `Transition` |
-| Key-set checks: copy-read identity, verification counts, delete row counts, warning 3170 | `internal/engine/copy.go` → `read`; `verify.go` → `verifyCount`, `verifyHash`; `delete.go` → `deleteOne` |
-| Warning 3170 and warnings the session did not keep (`max_error_count`) | `internal/key/chunk.go` → `CheckRangeWarning` |
-| Packet bound of each statement cap (`MAX_ALLOWED_PACKET_CHECK`) | `internal/preflight/packet.go` → `checkMaxAllowedPacket`; `internal/key/chunk.go` → `StatementBytes` |
-| The driver reads each server's `max_allowed_packet` (large values go as long data); an INSERT value that still does not fit the destination's packet | `internal/database/database.go` → `BuildDSN`; `internal/engine/copy.go` → `packetError`; `internal/engine/errors.go` → `PacketError` |
-| Storage engine checks, source and destination (`STORAGE_ENGINE_CHECK`, `DEST_STORAGE_ENGINE_CHECK`) | `internal/preflight/checks.go` → `checkStorageEngine`, `checkDestinationStorageEngine`, `judgeStorageEngine` |
-| Trigger checks and their visibility proof: grants and triggers read on one session (`DELETE_TRIGGER_VISIBILITY_CHECK`, `DEST_INSERT_TRIGGER_VISIBILITY_CHECK`) | `internal/preflight/checks.go` → `checkDeleteTriggerVisibility`, `checkDestinationInsertTriggerVisibility`, `checkDeleteTriggers`, `checkDestinationInsertTriggers`; `facts.go` → `mysqlServer.TriggerProof` |
-| Startup recovery (delete-only replay; refused before any delete when the destination lacks a rediscovered row, GH #7) | `internal/engine/recover.go` → `recover`, `replay`, `checkHeld`; `internal/engine/errors.go` → `UncopiedError` |
-| Lock names (hashed, case-folded) and the lock set: one session, `wait_timeout` 300, keep-alive, discard on release; a waiting lock on its own session, `max_execution_time` 0 | `internal/lock/names.go` → `TableLockName`, `JobLockName`, `SchemaLockName`; `internal/lock/set.go` → `Set`; `internal/lock/wait.go` → `Wait` |
-| Startup locking: on a new tracking schema the schema lock, for its creation only; then job lock, source table locks, then the unfinished-work guard (another job on the same source data, sharing a table, marked running or holding `copied`/`deleting` roots) | `internal/engine/startup.go` → `lockJob`, `OverlapError`; `internal/tracking/blockers.go` → `(*Store).Blockers`, `storedTables` |
-| Exit codes; an unfinished-work refusal exits 4 only while every blocker is live (EXC-1) | `cmd/goarchive/cmd/exit.go` → `exitCode`; `internal/engine/startup.go` → `live`, `(*OverlapError).Live` |
-| Tracking schema creation, one run at a time under the schema lock; a labelled schema takes no lock (TRK-1) | `internal/tracking/schema.go` → `ensureSchema`, `SchemaLockedError` |
-| Same source data: `server_uuid`, `gtid_executed`, and the database-name fallback without `gtid_mode = ON` or on a Group Replication member (dbsgomysql facts) | `internal/engine/sourcedata.go` → `sameData`, `readSourceData` |
-| Guarded commit (write → check → `COMMIT`) at every commit site | `internal/engine/run.go` → `(*run).commit` |
-| Final status written only on a session that holds the job lock; skipped, naming the taker, when another run holds it | `internal/engine/startup.go` → `finalStatus`; `internal/lock/set.go` → `(*Set).Do` |
-| Key definitions read from MySQL; documented `primary_key` check (R31) | `internal/preflight/keys.go` → `readKeys`, `checkPrimaryKeyColumns` |
-| Relationship pairing, `foreign_key` index, declared-FK pairing; a self-reference's delete rule (`SELF_FK_DELETE_RULE_CHECK`) | `internal/preflight/relations.go` → `checkRelationKeys`, `checkForeignKeyIndexes`, `checkInternalForeignKeys`, `checkSelfForeignKeys` |
-| Check order and applicability by job type (R5) | `internal/preflight/preflight.go` → `stages`, `ProfileFor` |
-| Source/destination identity guard (`SRC_DEST_IDENTITY_CHECK`) | `internal/database/identity.go` → `assertDistinctDatabases`, called from `Manager.Connect` |
-| AUTO_INCREMENT zero connection initialization and assertion | `internal/database/database.go` → `BuildDSN`, `OpenPool`; `internal/database/auto_zero.go` → `assertAutoIncrementZeroMode` |
-| Session pins on every connection (UTC, `sql_notes`, `sql_mode`, `autocommit`, `sql_select_limit`, the character set `utf8mb4` / `utf8mb4_general_ci`); the one opener, used by `Manager` and the integration suites, and a test's emulated server global | `internal/database/database.go` → `BuildDSN`, `OpenPool`; `internal/database/globals.go` → `Global` |
-| Session character set proven on every new source and destination connection (`SESSION_CHARSET_CHECK`) | `internal/database/session_charset.go` → `ensureSessionCharset`; `internal/database/max_error_count.go` → `warningsConnector` |
-| Job columns refused outside the character sets that survive the `utf8mb4` session (`COLUMN_CHARSET_CHECK`); the supported list | `internal/preflight/charsets.go` → `checkColumnCharsets`, `supportedCharsets` |
-| JSON columns named in a warning under `count` and `none` (the JSON warning, banner-visible through `Config.Banner`) | `internal/preflight/json.go` → `checkJSONVerification`; `internal/preflight/preflight.go` → `Config.Banner` |
-| A sha256 mismatch on a table with JSON columns names them | `internal/engine/errors.go` → `VerificationError`; `internal/engine/columns.go` → `columnMetadataFromFacts` |
-| Run banners (`--skip-…`, `--force-triggers`, `verification: count` and `none`, FK checks off) | `cmd/goarchive/cmd/output.go` → `banners`, `emitBanners` |
-| Session `max_error_count` raised from 0 on every new source and destination connection (`MAX_ERROR_COUNT_CHECK`) | `internal/database/max_error_count.go` → `ensureMaxErrorCount`, `warningsConnector`, `poolConnector`; `internal/database/database.go` → `OpenPool` |
-| Temporal projection and representation contracts | `internal/types/temporal.go` → `ColumnMetadata`, `TemporalText`, `TemporalReadContractError` |
-| INSERT diagnostic session, collection and classification | `internal/engine/diagnostics.go` → `readDiagnosticSession`, `collectInsertDiagnostics`, `classifyInsertDiagnostics`, `insertDiagnosticError` |
-| Sticky `root_table` and job type; log-key and binding checks | `internal/tracking/job.go` → `(*Store).Attach` |
-| Per-job logging inheritance | `cmd/goarchive/cmd/root.go` → `effectiveJobLogging` |
-| Log files created owner-only (`0600`); a run's closing log entry (completed, stopped, failed) | `internal/logger/logger.go` → `New`; `cmd/goarchive/cmd/output.go` → `logOutcome`, called from `runJob` (`runjob.go`) |
-| Config identifier rule (`[A-Za-z0-9_]+`) | library → `sqlutil.IsSimpleIdentifier`, called from `internal/config/validation.go` |
-| Integer display-width normalization (`bigint(20)` ≡ `bigint`) | library, unexported; goarchive reads `ColumnSpec.NormalizedType` |
-
-> **Do not rename a doc heading that an error message names.** Operators are pointed at these
-> by name: `## Known Limits & Caution` in `docs/README_LIMITATIONS.md`
-> (`internal/database/identity.go`, `SRC_DEST_IDENTITY_CHECK`); *Crash recovery* in
-> `docs/README_OPERATIONS.md` (`internal/engine/errors.go`, `UncopiedError`); *A value larger than
-> the destination's `max_allowed_packet` fails its batch* in `docs/README_LIMITATIONS.md` (same
-> file, `PacketError`); *Supported relationship types* in `docs/README_LIMITATIONS.md`
-> (`internal/preflight/relations.go`, `SELF_FK_DELETE_RULE_CHECK`); *No DDL and no concurrent
-> writes during a run (contract)* in `docs/README_LIMITATIONS.md` and *Maintenance: what is safe
-> to delete* in `docs/README_JOBS_SCHEMA.md` (`internal/engine/errors.go`, `RecurringRootError`);
-> *JSON values that do not survive a text copy* in `docs/README_COMPAT.md`
-> (`internal/engine/errors.go`, `VerificationError`; `internal/preflight/json.go`, the JSON
-> warning). Renaming one breaks that reference, and `TestErrorMessagesQuoteDocHeadings`
-> (`tests/harness`) fails `make check`.
+> **Do not rename a doc heading that an error message names.** Operators are pointed at those
+> headings by name, in `docs/README_LIMITATIONS.md`, `README_OPERATIONS.md`, `README_JOBS_SCHEMA.md`,
+> `README_COMPAT.md` and `README_UPGRADING_3_1.md`. `TestErrorMessagesQuoteDocHeadings`
+> (`tests/harness/doc_quotes_test.go`) finds each message and fails `make check` on a renamed one.
 
 ## Documentation Layout (RULE)
 

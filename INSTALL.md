@@ -20,8 +20,11 @@ build it.
 ### Required
 
 - **Go** and **MySQL** — supported versions are listed under
-  [Environment](docs/README_LIMITATIONS.md#environment), the single source of truth for both
+  [Supported versions](docs/README_OPERATIONS.md#supported-versions) in the operations reference,
+  the single source of truth for both
 - **Git**: For building from source
+- **Network**: access to the source and destination databases, and to every replica listed in
+  `replication.servers` when the replication gate is enabled
 
 ### Optional
 
@@ -54,8 +57,10 @@ chmod +x goarchive-<version>-linux-amd64
 ## Run the Published Image
 
 Each release is also published as `ghcr.io/dbsmedya/goarchive:<version>`, tagged with the release
-version without the leading `v`; a stable release is also tagged `<major>.<minor>` and `latest`.
-Branch and `sha-` tags are development builds. Use a version tag:
+version without the leading `v`. Stable releases also get `<major>.<minor>`.
+`latest` points to the last stable 3.x release pushed. Prereleases never update it.
+Branch tags are development builds, and `sha-` tags are commit aliases that can point to either a
+release or a branch build. Use a version tag:
 
 ```bash
 docker run --rm ghcr.io/dbsmedya/goarchive:<version> --version
@@ -71,13 +76,24 @@ usual mode for a file holding passwords) needs `--user "$(id -u):$(id -g)"` too,
 group-readable mode; a host directory mounted over `/work` keeps its own permissions, not the
 image's. With the default logging (JSON to stdout), every line goes to `docker logs`
 as one JSON object; an error also prints one `Error:` line on stderr. A foreground `docker run`
-returns goarchive's exit code (0 done, 1 failed, 2 usage, 3 stopped, 4 another run holds the work);
+returns goarchive's exit code (0 done, 1 failed, 2 usage, 3 stopped, 4 another run holds the work; the
+control client adds 5 to 9);
 for a detached container, read the number `docker wait <name>` prints, not `docker wait`'s own
 exit status. `docker stop` stops a run gracefully if the batch in flight finishes before Docker's
 deadline: set `docker stop --time` (compose: `stop_grace_period`) above one batch's duration. A stop
 during a replication hold ends the hold without waiting for the replicas, though it may wait for one
 replica check in progress
 ([Output and exit codes](docs/README_OPERATIONS.md#output-and-exit-codes)).
+To use [runtime control](docs/README_RUNTIME_CONTROL.md#runtime-control) in the image, set a socket
+directory in the file: the image's user has no home directory, so it has no default one, and a run with
+control enabled and no `socket_dir` is refused, naming it. Use the directory `/work/control`, which the
+run creates private to the user the container runs as, and talk to the run from inside the container:
+
+```bash
+# archiver.yaml: control.enabled: true, control.socket_dir: /work/control
+docker exec <container> goarchive control /work/control/<job>.sock status
+```
+
 On a Linux host, a log file is created with mode `0600`, owned by the user the container runs as
 ([log files](docs/README_CONFIGURATION.md#logging)). To write one to a mounted directory and
 read it as yourself, run the container as yourself. Create the directory first: Docker creates
@@ -90,7 +106,25 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/archiver.yaml:/work/archiv
   -v "$(pwd)/logs:/logs" ghcr.io/dbsmedya/goarchive:<version> -c /work/archiver.yaml archive --job archive_old_orders
 ```
 
+To keep a password out of the config file, write it to a file of its own and name that file with
+[`password_file`](docs/README_CONFIGURATION.md#where-the-user-and-password-come-from), beside the
+block's `user`. On a Linux host, give the file mode `0600` and run the container as yourself, so
+its user can read the file and no one else can:
+
+```bash
+# archiver.yaml: destination.user: archiver, destination.password_file: /run/secrets/destination_password
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/archiver.yaml:/work/archiver.yaml" \
+  -v "$(pwd)/destination_password:/run/secrets/destination_password:ro" \
+  ghcr.io/dbsmedya/goarchive:<version> -c /work/archiver.yaml validate --job archive_old_orders
+```
+
 ## Installation from Source
+
+Building from source needs Go 1.26 or later. `go.mod` declares `go 1.26.0` and
+`toolchain go1.26.8`. Releases, the image and `make` use go1.26.8: the Makefile exports the
+toolchain line as `GOTOOLCHAIN` for every recipe, the Dockerfile builds on `golang:1.26.8-alpine`,
+and CI reads the same line. A plain `go build` uses a newer local Go. With `GOTOOLCHAIN=auto`, a
+local Go older than go1.26.8 fetches go1.26.8.
 
 ### 1. Clone the Repository
 
@@ -167,8 +201,8 @@ make help
 
 By default, the binary is built to `bin/goarchive` with version information injected:
 
-- Version: on a tagged commit, the tag as written, with its leading `v` (`v<version>`, where a
-  published binary reports `<version>`); otherwise the `Makefile`'s `RELEASE_VERSION`
+- Version: on a tagged commit, the tag without its leading `v` (`<version>`, as a published binary
+  reports it); otherwise the `Makefile`'s `RELEASE_VERSION`
 - Commit: Short git commit hash
 
 ## Docker Build

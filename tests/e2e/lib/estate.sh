@@ -22,6 +22,11 @@
 # local .yaml -- silent divergence, which is worse than a lost local tweak. Edit
 # the template, never the .yaml.
 #
+# Four placeholders are filled: ${MYSQL_ROOT_PASSWORD}, and the three server ports of the estate
+# the run is on, ${TEST_SOURCE_PORT}, ${TEST_DEST_PORT} and ${TEST_REPLICA_PORT} (tests/.env, or
+# tests/.env.group for TOPOLOGY=group), each with the plain estate's port when unset (3305, 3307,
+# 3308). So the same templates run on both estates (GRG-1).
+#
 # Substitution is bash parameter expansion, NOT sed: a password containing '&' or
 # the sed delimiter corrupts the replacement silently. ${var//pat/rep} is bash 3.2
 # safe -- macOS `make` resolves to /bin/bash 3.2.57, which has no `declare -A` and
@@ -44,7 +49,11 @@ render_test_configs() {
 
         if ! {
             while IFS= read -r line || [ -n "$line" ]; do
-                printf '%s\n' "${line//\$\{MYSQL_ROOT_PASSWORD\}/$MYSQL_ROOT_PASSWORD}"
+                line="${line//\$\{MYSQL_ROOT_PASSWORD\}/$MYSQL_ROOT_PASSWORD}"
+                line="${line//\$\{TEST_SOURCE_PORT\}/${TEST_SOURCE_PORT:-3305}}"
+                line="${line//\$\{TEST_DEST_PORT\}/${TEST_DEST_PORT:-3307}}"
+                line="${line//\$\{TEST_REPLICA_PORT\}/${TEST_REPLICA_PORT:-3308}}"
+                printf '%s\n' "$line"
             done < "$template"
         } > "$rendered"; then
             echo "ERROR: failed to render $rendered from $template" >&2
@@ -55,7 +64,7 @@ render_test_configs() {
         # rather than handing goarchive a config with a literal '${...}' in it.
         if grep -q '\${' "$rendered"; then
             echo "ERROR: $rendered still contains an unsubstituted \${...} placeholder." >&2
-            echo "       render_test_configs only substitutes \${MYSQL_ROOT_PASSWORD}." >&2
+            echo "       render_test_configs substitutes \${MYSQL_ROOT_PASSWORD}, \${TEST_SOURCE_PORT}, \${TEST_DEST_PORT} and \${TEST_REPLICA_PORT}." >&2
             return 1
         fi
 
@@ -76,8 +85,9 @@ setup_environment() {
     if [ "$SKIP_DOCKER" = false ]; then
         log_info "Stopping existing docker containers and clearing data volumes..."
         cd "$TESTS_DIR"
-        # `-v` removes the db1_data/db2_data/db3_data named volumes. Without it,
-        # --setup does NOT give you a clean database.
+        # `reset` is `docker compose down -v` followed by `up -d` (tests/scripts/estate.sh), for the
+        # estate's topology (TOPOLOGY, default plain). `-v` removes the db1_data/db2_data/db3_data named
+        # volumes (the group estate's own). Without it, --setup does NOT give you a clean database.
         #
         # This previously read `docker compose down` followed by
         # `rm -rf "$TESTS_DIR/docker_files/db_data"` — but the directory has
@@ -85,10 +95,14 @@ setup_environment() {
         # existed, so --setup printed "Cleaning up database data..." and cleaned
         # up nothing. It is why orphaned state survived a --setup run and
         # resurfaced as "legacy GoArchive tracking tables detected".
-        docker compose down -v 2>/dev/null || true
+        #
+        # It refuses while the OTHER estate is running: one estate is up at a time.
+        if ! "$SCRIPT_DIR/estate.sh" reset; then
+            log_error "Could not reset the test estate"
+            exit 1
+        fi
 
         log_info "Starting docker containers..."
-        docker compose up -d
         
         log_info "Waiting for databases to be ready..."
         sleep 10

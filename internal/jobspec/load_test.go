@@ -420,6 +420,56 @@ jobs:
 	}
 }
 
+// TestEmptyLoggingValueMeansTheKeyIsLeftOut (FLD-7): a written empty level, format or output is the
+// same as leaving the key out. In the global block it loads as the default (info, json, stdout); in
+// a job's block it gives the global block's value.
+func TestEmptyLoggingValueMeansTheKeyIsLeftOut(t *testing.T) {
+	d, err := parse(t, `
+logging:
+  level: ""
+  format: ""
+  output: ""
+jobs:
+  j:
+    job_type: purge
+    root_table: t
+    primary_key: id
+    where: "1=1"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := d.Shared.Logging
+	if got.Level != "info" {
+		t.Errorf("a global level: \"\" loads as %q, want the default, info", got.Level)
+	}
+	if got.Format != "json" {
+		t.Errorf("a global format: \"\" loads as %q, want the default, json", got.Format)
+	}
+	if got.Output != "stdout" {
+		t.Errorf("a global output: \"\" loads as %q, want the default, stdout", got.Output)
+	}
+
+	d, err = parse(t, `
+logging:
+  format: text
+jobs:
+  j:
+    job_type: purge
+    root_table: t
+    primary_key: id
+    where: "1=1"
+    logging:
+      format: ""
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Jobs["j"].EffectiveLogging(d.Shared.Logging); got.Format != "text" {
+		t.Errorf("a job's format: \"\" under a global format: text = %q, want the global block's, text", got.Format)
+	}
+}
+
 func TestParseRequiresOneMapping(t *testing.T) {
 	for _, data := range []string{"", "- a\n- b\n", "jobs: [\n"} {
 		if _, err := Parse([]byte(data)); err == nil {

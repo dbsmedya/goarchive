@@ -19,7 +19,9 @@ import (
 // where range (spec §6.5).
 func TestMySQLRowEligibleLaterIsProcessed(t *testing.T) {
 	cs := "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
-	// RTRIM: under PAD_CHAR_TO_FULL_LENGTH a NO PAD collation compares the padded CHAR value.
+	// RTRIM keeps the count right in either mode: under PAD_CHAR_TO_FULL_LENGTH a NO PAD collation
+	// compares the padded CHAR value. With the mode on both servers this CHAR-key job is refused
+	// (PAD_CHAR_KEY_CHECK, PAD-1), so the matrix row no longer runs it.
 	const inScope = "SELECT COUNT(*) FROM orders WHERE RTRIM(id) = 'o1'"
 	setup := func(t *testing.T, name string, destination bool) env {
 		e := newEnv(t, name)

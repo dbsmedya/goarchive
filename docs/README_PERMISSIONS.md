@@ -34,6 +34,16 @@ GRANT PROCESS ON *.* TO '<user>'@'<host>';                                  -- a
 
 `PROCESS` is server-wide by definition; MySQL has no narrower scope for it.
 
+A source that is a **Group Replication member** also needs, for every job type:
+
+```sql
+GRANT SELECT ON performance_schema.replication_group_members TO '<user>'@'<host>';  -- a source that is a Group Replication member
+```
+
+Without it the job is refused before anything is locked
+([`SOURCE_GROUP_VIEW_PERMISSION_CHECK`](README_VALIDATION.md#source_group_view_permission_check)).
+A source without Group Replication needs nothing more.
+
 ### Destination — tracking tables in the destination database (default)
 
 When `job_schema` is unset it is `destination.database`, so one grant covers the data and the
@@ -56,12 +66,25 @@ GRANT CREATE, SELECT, INSERT, UPDATE ON `<job_schema>`.* TO '<user>'@'<host>';
 ### Monitored replicas (optional)
 
 ```sql
--- On EACH server in replication.servers, for that entry's user.
+-- On EACH asynchronous server in replication.servers, for that entry's user.
 GRANT REPLICATION CLIENT ON *.* TO 'monitor'@'%';
 ```
 
 Only with `replication.enabled: true`. A server whose account lacks it holds the job rather than
 being skipped ([Replication gating](README_OPERATIONS.md#replication-gating)).
+
+A server listed with `type: group` needs two other grants **in place of** `REPLICATION CLIENT`, which it does not
+use, for the two reads its probe makes ([Group Replication members](README_GROUP_REPLICATION.md#group-replication-members)):
+
+```sql
+-- On EACH server listed with type: group, for that entry's user.
+GRANT SELECT ON performance_schema.replication_group_members TO 'monitor'@'%';
+GRANT SELECT ON performance_schema.replication_group_member_stats TO 'monitor'@'%';
+```
+
+An account that lacks either holds the job as `unreadable`, and the line names the table and the grant. Checking that a
+listed server is a group member needs no privilege
+([`REPLICATION_TYPE_CHECK`](README_VALIDATION.md#replication_type_check)).
 
 ### Tracking-table maintenance (a DBA account)
 
@@ -81,6 +104,7 @@ preflight.
 | **Source** | `SELECT` | ✅ | ✅ | ✅ | Reading rows |
 | **Source** | `DELETE` | ✅ | ✅ | — | Deleting archived rows |
 | **Source** | `TRIGGER` | ✅ | ✅ | — | Listing DELETE triggers (`DELETE_TRIGGER_VISIBILITY_CHECK`) |
+| **Source** (a Group Replication member only) | `SELECT` on `performance_schema.replication_group_members` | ✅ | ✅ | ✅ | Reading the group's view ([`SOURCE_GROUP_VIEW_PERMISSION_CHECK`](README_VALIDATION.md#source_group_view_permission_check)) |
 | **Source** | `PROCESS` (global) | ✅ | ✅ | — | Proving foreign-key metadata complete (`FK_COVERAGE_VISIBILITY_CHECK`); not needed on MySQL 8.0.40 (below) |
 | **Destination** (data) | `INSERT` | ✅ | — | ✅ | Copying rows |
 | **Destination** (data) | `SELECT` | ✅ | — | ✅ | Reading copies back under `verification: sha256` or `count`, and archive recovery's check of what the destination holds |
@@ -88,6 +112,7 @@ preflight.
 | **Tracking schema** (`job_schema`) | `CREATE`, `SELECT`, `INSERT`, `UPDATE` | ✅ | ✅ | ✅ | The registry, the per-job logs, the label |
 | **Source** and **destination** (optional, global) | `SESSION_VARIABLES_ADMIN` | ✅ | ✅ | ✅ | Only on a server whose global `max_error_count` is 0 ([`MAX_ERROR_COUNT_CHECK`](README_VALIDATION.md#max_error_count_check)) |
 | **Each monitored replica** (optional) | `REPLICATION CLIENT` | ✅ | ✅ | — | Replication gating |
+| **Each monitored group member** (a `type: group` server; optional) | `SELECT` on `performance_schema.replication_group_members` and on `performance_schema.replication_group_member_stats` | ✅ | ✅ | — | Replication gating on a group's applier and certification queues, in place of `REPLICATION CLIENT` |
 
 - **Destination `SELECT`.** Preflight proves `INSERT` only, and `validate` and `dry-run` never read
   copies. A run that verifies (`sha256` or `count`) reads them back, and archive recovery reads
@@ -108,13 +133,26 @@ preflight.
   lock's session sets for its wait. Reading `performance_schema.metadata_locks` (the upgrade
   check in [README_UPGRADING_3_0.md](README_UPGRADING_3_0.md#moving-from-30-alpha0)) needs `SELECT` on
   `performance_schema`: run it as a DBA account, not as GoArchive's.
+- **The SELECT budget needs no privilege.** Each connection's `max_execution_time`, the endpoint's
+  [`max_execution_time`](README_CONFIGURATION.md#source--destination) or `0` on a gate monitor, is set in
+  the one `SET` every connection runs, and a session may set its own value without a grant.
 - **The session character set needs no privilege.** The `SET NAMES` every connection runs, and
   the read of its result ([`SESSION_CHARSET_CHECK`](README_VALIDATION.md#session_charset_check)),
   are session statements any account may run.
-- **The source facts need no privilege.** The unfinished-work guard reads the source's
-  `gtid_mode` and `gtid_executed` and its Group Replication state through dbsgomysql; neither
-  needs a grant beyond connecting
-  ([Concurrency and locking](README_OPERATIONS.md#concurrency-and-locking)).
+- **The failover fence needs no privilege beyond the documented ones.** On a server whose Group Replication
+  plugin is `ACTIVE`, a new connection reads the plugin's state and its own `group_replication_consistency`
+  (from `performance_schema`, which any account that can connect may read) and, for a session at `EVENTUAL`, runs
+  `SET SESSION group_replication_consistency = 'BEFORE_ON_PRIMARY_FAILOVER'`. The `SET` was accepted for the
+  documented grants on MySQL 8.0.46, 8.4.13 and 9.7.4; a server or account that refuses it fails the connection with
+  [`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check), which names the two ways out.
+- **The server facts need no privilege, but one.** The unfinished-work guard reads the source's
+  `gtid_mode` and `gtid_executed` through dbsgomysql, and preflight reads each side's `read_only`
+  and `super_read_only` settings, plugin state, group name, transaction size limit and
+  single-primary mode; none of these needs a grant beyond connecting
+  ([Concurrency and locking](README_OPERATIONS.md#concurrency-and-locking)). The one that does is
+  the source's view of its group, `performance_schema.replication_group_members`, read only from
+  a server whose plugin is `ACTIVE` with a group name
+  ([Group Replication](README_GROUP_REPLICATION.md#what-is-read)).
 - **`SESSION_VARIABLES_ADMIN`** also lets the account change other restricted session variables,
   so raising the global `max_error_count` is usually the better remedy. The recipes above do not
   include it.
@@ -132,8 +170,9 @@ A permission check passes only when the privilege is **established for the speci
 A privilege held only through a role, or a global grant while `@@global.partial_revokes` is
 enabled, cannot be proven — MySQL does not show the account a role's grant rows — and fails
 closed as `unconfirmed`. So does a privilege granted nowhere, to an account that cannot read the
-`mysql` schema: only such a read can tell `absent` from `unconfirmed`. Grant `SELECT`, `DELETE`, `INSERT`, `TRIGGER` and the tracking-schema privileges
-**directly** to the account GoArchive connects as, at schema or table scope. How each check
+`mysql` schema: only such a read can tell `absent` from `unconfirmed`. Grant `SELECT`, `DELETE`, `INSERT` and `TRIGGER`
+**directly** to the account GoArchive connects as, at schema or table scope, and the tracking-schema privileges
+directly at **schema** scope. How each check
 reports what it saw: [Permission checks](README_VALIDATION.md#permission-checks).
 
 **`PROCESS` is the exception: a role-held `PROCESS` is accepted.** The visibility proof is a
@@ -157,7 +196,8 @@ check proves that discovery was complete, whatever the schema holds
 **Least-privilege deployments.** Running `validate` or `dry-run` from a more privileged account is
 diagnostic only: `archive`, `purge` and `copy-only` run preflight again with their own accounts,
 which must hold every privilege their job type needs.
-`--skip-dangerously-validate-preflight-allow-experimental` skips the permission checks, not the
+`--skip-dangerously-validate-preflight-allow-experimental` skips the policy permission checks (not
+`SOURCE_GROUP_VIEW_PERMISSION_CHECK` on a Group Replication source), not the
 privileges: a missing `SELECT`, `DELETE` or `INSERT` then fails mid-run, while a missing `TRIGGER`
 fails nothing and the run proceeds with triggers it cannot see
 ([Bypassing preflight](README_VALIDATION.md#bypassing-preflight)).

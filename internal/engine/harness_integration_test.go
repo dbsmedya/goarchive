@@ -20,6 +20,7 @@ import (
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/lock"
 	"github.com/dbsmedya/goarchive/v3/internal/logger"
+	"github.com/dbsmedya/goarchive/v3/internal/testestate"
 )
 
 // These tests run the engine end to end: the source on TEST_SOURCE_* (db1) and the
@@ -30,6 +31,9 @@ import (
 // globals the test emulates under the pins (database.Global).
 func openServer(t *testing.T, prefix, schema string, params map[string]string) *sql.DB {
 	t.Helper()
+	if prefix == "TEST_REPLICA" {
+		testestate.LockReplica(t) // the replica is one test's at a time, across packages (internal/testestate)
+	}
 	host, user, pass := os.Getenv(prefix+"_HOST"), os.Getenv(prefix+"_USER"), os.Getenv(prefix+"_PASSWORD")
 	port, _ := strconv.Atoi(os.Getenv(prefix + "_PORT"))
 	if host == "" || user == "" || port == 0 {
@@ -42,7 +46,7 @@ func openServer(t *testing.T, prefix, schema string, params map[string]string) *
 	}
 	// goarchive's own pool (database.OpenPool); the cap is lifted, as the suites race more
 	// sessions than a run.
-	db, err := database.OpenPool(t.Context(), &cfg, true, globals...)
+	db, err := database.OpenPool(t.Context(), &cfg, database.EndpointUnknown, true, globals...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +93,15 @@ type recorder struct {
 
 func newEnv(t *testing.T, name string) env {
 	t.Helper()
-	ss, src := scratch(t, "TEST_SOURCE", name)
-	ds, dst := scratch(t, "TEST_DEST", name)
+	return newEnvOn(t, name, "TEST_SOURCE", "TEST_DEST")
+}
+
+// newEnvOn is newEnv with the source on the server srcPrefix names and the destination on dstPrefix's.
+// The group estate's tests swap them to make a group member the destination (GR C3).
+func newEnvOn(t *testing.T, name, srcPrefix, dstPrefix string) env {
+	t.Helper()
+	ss, src := scratch(t, srcPrefix, name)
+	ds, dst := scratch(t, dstPrefix, name)
 	e := env{src: src, dst: dst, srcSchema: ss, dstSchema: ds,
 		rec: &recorder{source: map[string]bool{}, destination: map[string]bool{}}}
 	// Registered after scratch's cleanups, so it runs before the schemas are dropped.

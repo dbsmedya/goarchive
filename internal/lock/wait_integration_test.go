@@ -139,13 +139,26 @@ func TestMySQLWait(t *testing.T) {
 	})
 }
 
-// TestMySQLWaitUnderAStatementTimer (TRK-1, Fable F2): a server whose max_execution_time is
-// shorter than the wait does not abort it. The pool sets the timer on every new session, as
-// an inherited global would; nothing global changes. The floor is 1.5 s, not 2 s: the server
-// times GET_LOCK on its own clock and has returned 0.7 ms before the client's 2 s, while a
-// wait the 1 s timer ended would return at about 1 s.
+// TestMySQLWaitUnderAStatementTimer (TRK-1, Fable F2; MXE-1): a pool whose max_execution_time is
+// shorter than the wait does not abort it. The endpoint sets 1000 ms on every session of the
+// pool, as a configuration file's source.max_execution_time does; nothing global changes. Wait
+// clears it on its own session only: the pool's sessions read 1000 before and after. The floor
+// is 1.5 s, not 2 s: the server times GET_LOCK on its own clock and has returned 0.7 ms before
+// the client's 2 s, while a wait the 1 s timer ended would return at about 1 s.
 func TestMySQLWaitUnderAStatementTimer(t *testing.T) {
-	timed := poolWith(t, map[string]string{"max_execution_time": "1000"})
+	timed := poolWith(t, 1000)
+	budget := func(when string) {
+		t.Helper()
+		var ms int64
+		if err := timed.QueryRowContext(context.Background(), "SELECT @@SESSION.max_execution_time").Scan(&ms); err != nil {
+			t.Fatal(err)
+		}
+		if ms != 1000 {
+			t.Fatalf("%s: the pool's session max_execution_time = %d, want the endpoint's 1000", when, ms)
+		}
+	}
+	budget("before the wait")
+	defer budget("after the wait")
 	name := unique(t, 1)[0]
 	id, _ := holdOn(t, pool(t), name)
 	start := time.Now()

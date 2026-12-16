@@ -52,9 +52,10 @@ type sized struct {
 // log pages, bind every prefix of that key at any batch size and are bounded as such
 // (key.AfterBytes; Codex M7c-2 review B1). Each bound counts the prepared text and the
 // bytes the driver sends (key.StatementBytes, key.InsertBytes; Fable M7c-1 review I1). The
-// copy's INSERTs carry rows, not keys, and are not bounded here: the driver sends their
-// large values as long data, so what can still fail them is one value larger than the
-// destination's packet, or rarely the whole statement (engine PacketError).
+// copy's INSERTs carry rows, not keys, and are not bounded here: the engine sizes each by its
+// bytes and splits it under the destination's value, which this check records, and the copy
+// writer's own (L2). What can still fail one is a value larger than the destination's packet,
+// or a statement the engine finds no way to split (engine PacketError).
 func checkMaxAllowedPacket(ctx context.Context, f *facts) error {
 	specs, err := f.sourceSpecs(ctx)
 	if err != nil {
@@ -123,6 +124,9 @@ func checkMaxAllowedPacket(ctx context.Context, f *facts) error {
 		packet, err := side.server.MaxAllowedPacket(ctx)
 		if err != nil {
 			return inspectionError("max_allowed_packet", err)
+		}
+		if side.name == "destination" {
+			f.dstPacket = packet
 		}
 		var over []sized
 		for _, b := range bounds {

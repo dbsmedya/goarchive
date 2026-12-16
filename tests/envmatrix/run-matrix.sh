@@ -9,8 +9,9 @@
 # SET GLOBAL statements (to the destination only when the setup starts with "dst:"), runs
 # the suites, restores the snapshot and compares it; a pair whose restore differs is
 # recreated. Init and version rows run on a fresh pair, removed
-# after the row. A group row runs the unfinished-work guard tests with dbsgomysql's Group
-# Replication cluster (group/) as the source and a fresh server as the destination. TestMySQLLiveReplicationGate is skipped: it changes the estate's replica
+# after the row. A group row runs selected unfinished-work guard and lock tests with
+# dbsgomysql's Group Replication cluster as the source and a fresh destination (group/README.md).
+# TestMySQLLiveReplicationGate is skipped: it changes the estate's replica
 # db3, which every pair shares and no row mutates; it runs on the estate only.
 #
 # Environment: MX_IMAGE (percona/percona-server:8.4), MX_PAIRS (3), MX_TIMEOUT (3m, per
@@ -27,7 +28,7 @@ PAIRS="${MX_PAIRS:-3}"
 TIMEOUT="${MX_TIMEOUT:-3m}"
 PKGS="${MX_PKGS:-./internal/... ./cmd/...}"
 TAG="${MX_TAG:-$(date +%Y%m%d-%H%M%S)}"
-VARS="init_connect sql_mode sql_select_limit autocommit transaction_isolation character_set_server collation_server explicit_defaults_for_timestamp max_allowed_packet max_error_count sql_notes time_zone partial_revokes wait_timeout interactive_timeout default_storage_engine sql_require_primary_key sql_generate_invisible_primary_key gtid_mode"
+VARS="init_connect sql_mode sql_select_limit autocommit transaction_isolation character_set_server collation_server explicit_defaults_for_timestamp max_allowed_packet max_error_count max_execution_time sql_notes time_zone partial_revokes wait_timeout interactive_timeout default_storage_engine sql_require_primary_key sql_generate_invisible_primary_key gtid_mode"
 
 set -a
 # shellcheck source=/dev/null

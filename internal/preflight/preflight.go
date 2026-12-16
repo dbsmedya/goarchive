@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 
+	dbsrepl "github.com/dbsmedya/dbsgomysql/pkg/replication"
+
 	"github.com/dbsmedya/goarchive/v3/internal/config"
 	"github.com/dbsmedya/goarchive/v3/internal/jobspec"
 	"github.com/dbsmedya/goarchive/v3/internal/key"
@@ -69,6 +71,10 @@ func ProfileFor(t jobspec.Type) Profile {
 type Config struct {
 	Source         *sql.DB
 	SourceDatabase string
+	// SourceServerUUID is the source's server_uuid, which the engine and validate read before
+	// preflight (database.ReadServerIdentity). It is the source's data identity unless the source
+	// is an ONLINE member of a group (Identity); empty only in tests that do not read it.
+	SourceServerUUID string
 
 	// Destination is the destination connection. Every job type needs it: the tracking
 	// tables live in JobSchema on the destination server (spec §6.1), purge included.
@@ -87,16 +93,31 @@ type Config struct {
 	// SkipPolicy skips every policy check (--skip-dangerously-validate-preflight-allow-experimental). The key
 	// definitions are still read, because the SQL is built from them (spec §8.3).
 	SkipPolicy bool
+	// AllowMultiPrimary accepts a group that is in multi-primary mode, or whose mode cannot be read
+	// (--allow-multi-primary): GROUP_MULTI_PRIMARY_CHECK then says which case it covered and passes (spec §4.6).
+	// It is the one bypass of that check, and SkipPolicy does not skip the check.
+	AllowMultiPrimary bool
 	// Processing is the job's effective processing block (Spec.EffectiveProcessing). The
 	// engine sends at most BatchSize keys in a statement, BatchDeleteSize in the source's
 	// deletes, so MAX_ALLOWED_PACKET_CHECK bounds each statement there (M7c-F4). Both
 	// must be at least 1.
 	Processing config.ProcessingConfig
 
+	// Replication is the job's replication block, and ReplicaPools the pools opened on its servers,
+	// index-paired with Replication.Servers (database.Manager.Replicas). They matter to an archive and a
+	// purge with the block enabled: REPLICATION_TYPE_CHECK reads each `type: group` server through its pool,
+	// and the banner needs the block alone (GR C5).
+	Replication  config.ReplicationConfig
+	ReplicaPools []*sql.DB
+
 	Logger *logger.Logger
 	// Banner emits a warning with a run banner's visibility (R45): on stderr and in the log,
 	// past the level and file_only. Nil logs it with Logger.Warn (JSN-1).
 	Banner func(string)
+
+	// groupRead reads the GroupReplication fact of server i of Replication.Servers. Nil reads it through
+	// ReplicaPools; a test supplies the answers.
+	groupRead func(ctx context.Context, i int) (dbsrepl.GroupReplication, error)
 }
 
 // Result is what a passing preflight learned.
@@ -106,6 +127,13 @@ type Result struct {
 	Keys map[string]key.Def
 	// Caps are the effective statement caps (spec §4.3), in copy order.
 	Caps []Cap
+	// Group is what preflight read about Group Replication on both servers, and the source's
+	// identity. It is read on every preflight, whatever checks are skipped.
+	Group Group
+	// DestinationMaxAllowedPacket is the destination's max_allowed_packet as MAX_ALLOWED_PACKET_CHECK read it: the
+	// baseline the copy sizes its INSERTs under, with the copy writer's own value (L2). It is 0 when the check did not
+	// run (--skip-dangerously-validate-preflight-allow-experimental).
+	DestinationMaxAllowedPacket uint64
 }
 
 // Run checks the job against both servers and returns the source key definitions.
@@ -132,6 +160,9 @@ func run(ctx context.Context, cfg Config, src, dst server) (*Result, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = logger.NewDefault()
 	}
+	if cfg.groupRead == nil {
+		cfg.groupRead = poolGroupRead(cfg.ReplicaPools)
+	}
 	f := newFacts(cfg, src, dst)
 	for _, st := range stages(cfg) {
 		if !st.enabled {
@@ -141,7 +172,7 @@ func run(ctx context.Context, cfg Config, src, dst server) (*Result, error) {
 			return nil, err
 		}
 	}
-	return &Result{Keys: f.keys, Caps: f.caps}, nil
+	return &Result{Keys: f.keys, Caps: f.caps, Group: f.group, DestinationMaxAllowedPacket: f.dstPacket}, nil
 }
 
 // stage is one ordered check. A failure stops the run, so a later check can never report
@@ -158,14 +189,39 @@ func stages(cfg Config) []stage {
 	policy := !cfg.SkipPolicy
 	destination := policy && profile != ProfileSourceOnly
 	deletes := policy && profile != ProfileNonDestructive
+	gated := cfg.Replication.Enabled && profile != ProfileNonDestructive
 
 	return []stage{
+		// The group facts come before every other statement, under SkipPolicy too: each side's
+		// ReplicationConfig first, judged by the two read-only checks (G9, G13), then the plugin's
+		// state on each side, then the view (spec §4.2, In which order; §4.5). The identity and
+		// the report depend on them, and no flag skips either check.
+		{"ReadOnly", true, checkReadOnly},
+		{"GroupFacts", true, readGroupFacts},
+		// The mode of each side that is configured for a group (G10), for every job type and under SkipPolicy
+		// too: --allow-multi-primary is the one bypass (spec §4.6).
+		{"MultiPrimary", true, checkMultiPrimary},
+		// A copy-only run on a read-only primary is warned, before its first table read, that a newly elected primary may
+		// hold its reads (GR C8). Information, so under SkipPolicy too.
+		{"ReadOnlyPrimaryWarning", profile == ProfileNonDestructive, warnReadOnlyPrimary},
+		// The replication block's group servers, for the jobs the gate serves: an archive and a purge with
+		// the block enabled (GR C5). The check is a policy check; the banner is information and is given
+		// whatever is skipped.
+		{"ReplicationType", policy && gated, checkReplicationType},
+		{"ReplicationBanner", gated, warnUnmonitoredGroup},
+		// Each data session's PAD_CHAR_TO_FULL_LENGTH bit, for every job type and under SkipPolicy too: the two
+		// servers would return CHAR values differently, and no flag allows it (PAD-1).
+		{"PadCharMode", true, checkPadCharMode},
+
 		// Structure first: the earliest actionable failure.
 		{"TablesExist", policy, checkTablesExist},
 		{"Keys", true, readKeys},
 		{"PrimaryKeyColumns", policy, checkPrimaryKeyColumns},
 		{"StorageEngine", policy, checkStorageEngine},
 		{"RelationKeys", policy, checkRelationKeys},
+		// Under SkipPolicy, in RelationKeys' place, the relation's CHAR and VARCHAR rule alone: the loss is silent and no
+		// verification sees it (CVR-1). Exactly one of the two runs.
+		{"RelationKeyTypes", !policy, checkRelationKeyTypes},
 		{"ForeignKeyIndexes", policy, checkForeignKeyIndexes},
 
 		// The tracking schema is on the destination server for every job type.
@@ -175,6 +231,9 @@ func stages(cfg Config) []stage {
 		// Every job type, under SkipPolicy too: the loss is silent and no verification sees it
 		// (CHS-1).
 		{"ColumnCharsets", true, checkColumnCharsets},
+		// With the PAD bit on both sides, a job addressing rows by a CHAR column, for every job type and under
+		// SkipPolicy too: rows are skipped or lost without an error (PAD-1).
+		{"PadCharKeys", true, checkPadCharKeys},
 		// Archive and copy-only, under SkipPolicy too: count and none cannot see a JSON value
 		// the destination's parser changes, so the operator is told which columns (JSN-1).
 		{"JSONVerification", profile != ProfileSourceOnly, checkJSONVerification},

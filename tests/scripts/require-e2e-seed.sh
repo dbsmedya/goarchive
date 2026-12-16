@@ -29,20 +29,15 @@ fi
 
 cat >&2 <<'EOF'
 
-E2E REFUSED — the estate is not seeded.
+E2E REFUSED — the seed marker tests/.e2e-ready is missing.
 
-  Run the suites in this order, every time:
+  For the full working suite, run `make e2e`. It resets the test estate,
+  seeds it and runs the tests.
 
-      1)  make e2e-setup
-      2)  make e2e
-      3)  make test-reset
+  To prepare the estate without running tests, run `make e2e-setup`,
+  then retry the target that reported this message.
 
-  `make e2e` on its own does not bootstrap anything. Step 1 rebuilds the
-  containers from empty volumes, so the run starts from a known MySQL state
-  rather than inheriting whatever previous runs left behind.
-
-  You are here because step 1 has not run, or because something invalidated the
-  seed since it did. Run step 1.
+  Both commands remove the test estate's data volumes before seeding.
 
 EOF
 exit 1

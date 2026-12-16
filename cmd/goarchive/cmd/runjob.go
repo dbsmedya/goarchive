@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/dbsmedya/goarchive/v3/internal/database"
 	"github.com/dbsmedya/goarchive/v3/internal/engine"
@@ -15,6 +16,7 @@ import (
 type runOptions struct {
 	job, verification, progress  string
 	skipPreflight, forceTriggers bool
+	allowMultiPrimary            bool
 }
 
 // registerRunFlags adds the flags of the run command for typ (P4): purge copies nothing, so
@@ -30,6 +32,7 @@ func registerRunFlags(c *cobra.Command, o *runOptions, typ jobspec.Type) {
 	if typ != jobspec.CopyOnly {
 		registerForceTriggersFlag(c, &o.forceTriggers)
 	}
+	registerAllowMultiPrimaryFlag(c, &o.allowMultiPrimary)
 	registerProgressFlag(c, &o.progress)
 }
 
@@ -66,6 +69,19 @@ func registerForceTriggersFlag(c *cobra.Command, forceTriggers *bool) {
 		"Accept DELETE triggers that preflight can list on source tables of archive and purge jobs; every delete fires them.")
 }
 
+// allowMultiPrimaryFlag is the one bypass of GROUP_MULTI_PRIMARY_CHECK (spec §4.6). It is a command-line flag only: no
+// configuration key reaches it, and --skip-dangerously-validate-preflight-allow-experimental does not stand in for it.
+const allowMultiPrimaryFlag = "allow-multi-primary"
+
+// registerAllowMultiPrimaryFlag adds --allow-multi-primary to a command that runs preflight, every job type's: the
+// multi-primary refusal covers an archive, a purge and a copy-only run alike.
+func registerAllowMultiPrimaryFlag(c *cobra.Command, allow *bool) {
+	c.Flags().BoolVar(allow, allowMultiPrimaryFlag, false,
+		"Accept a Group Replication group that is in multi-primary mode, or whose mode cannot be read, on the source or the "+
+			"destination. Advisory locks are local to one member, so two runs on different members are not serialized; "+
+			"GoArchive 3.1 supports single-primary groups. A banner names the case it accepted.")
+}
+
 // runCommand runs one job command and turns its outcome into what Main expects (spec §3.4):
 // the stop marker for a clean stop, and a reportedError when the closing entry already
 // carried the error to a JSON stderr log. A stop together with an error is the error.
@@ -80,15 +96,20 @@ func runCommand(c *cobra.Command, typ jobspec.Type, o *runOptions) error {
 	return err
 }
 
-// runJob runs one job of type typ on the engine (spec §7.1): load and check the job, then
-// connect, then engine.Run. The first signal stops at the next batch boundary, a second one
-// cancels the run (database.SetupGracefulShutdown). From the job's logger on, every return,
-// and a panic, logs how the run ended (endRun); closing reports that it did.
+// runJob runs one job of type typ on the engine (spec §7.1): load and check the job, bring up its
+// control socket if it has one, then connect, then engine.Run. The first signal, or a `stop` over the
+// socket, stops at the next batch boundary; a second signal cancels the run
+// (database.SetupGracefulShutdown). From the job's logger on, every return, and a panic, logs how the
+// run ended (endRun); closing reports that it did. The socket ends in the order the design fixes
+// (spec §4.2 End): the terminal transition and the audit drain before any final output, the close after.
 func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Report, closing bool, err error) {
+	started := time.Now()
 	doc, spec, err := loadJob(o.job, typ)
 	if err != nil {
 		return nil, false, err
 	}
+	// Read before anything connects, for the diagnostic of MySQL error 3024 (MXE-1).
+	times := executionTimesOf(doc)
 	verification, err := verificationFor(o.verification, doc, spec)
 	if err != nil {
 		return nil, false, err
@@ -105,9 +126,16 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 	// With --progress on a JSON console log, the start, progress and closing entries stand in
 	// for the lines the flag asks for, so they are written past the level filter (spec §3.2 C).
 	entries := progress > 0 && log.ConsoleJSON()
+	var ctl *controlRun
 	defer func() {
 		p := recover()
-		endRun(log, typ, rep, err, p, entries)
+		changes := runtimeChanges(ctl.end())
+		// The closing entry and Main's diagnostic both find the file's budgets on the error.
+		err = withExecutionTimes(err, times)
+		endRun(log, typ, rep, err, p, entries, changes)
+		if cerr := ctl.close(); cerr != nil {
+			log.Warnf("Control socket: %v", cerr)
+		}
 		closing = true
 		if p != nil {
 			// Re-raised from the deferred call, above the panicking frames: the traceback
@@ -116,14 +144,9 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 		}
 	}()
 	out, stderr := c.OutOrStdout(), c.ErrOrStderr()
-	emitBanners(log, stderr, banners(doc, typ, verification, o.skipPreflight, o.forceTriggers))
-	switch {
-	case entries:
-		log.Always().Infow("Run starting", "job_type", string(typ))
-	case progress > 0:
+	emitStart(log, stderr, banners(doc, typ, verification, o.skipPreflight, o.forceTriggers), "Run starting", typ, progress > 0, true)
+	if progress > 0 && !entries {
 		printStart(out, o.job, typ, log.File())
-	default:
-		log.Infow("Run starting", "job_type", string(typ))
 	}
 	// failed prints the failure summary (setups A and B, spec §3.4a): on stderr without
 	// --progress; with it, on stdout in place of the closing block, which needs a report. The
@@ -138,12 +161,27 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 		}
 	}
 
-	ctx, stop := database.SetupGracefulShutdown(
+	shutdown := database.SetupGracefulShutdown(
 		func(os.Signal) {
 			log.Warn("Stop requested: the current batch finishes, then the run stops. Signal again to cancel at once.")
 		},
 		func(os.Signal) { log.Warn("Cancelling the run now; the next run recovers what the log holds.") },
 	)
+	ctx, stop := shutdown.Context(), shutdown.Stop()
+
+	// The settings store every run reads, and the tracker every run feeds: the control socket's status
+	// reads the tracker, and its commands write the store. The socket binds before the run connects, so
+	// that status answers during preflight and startup, and a socket in use fails the run here, exit 4.
+	store := newRunStore(doc, spec, shutdown.RequestFirst)
+	tracker := engine.NewProgress(started)
+	ctl, err = startControl(controlParams{
+		doc: doc, spec: spec, name: o.job, typ: typ, store: store, tracker: tracker,
+		shutdown: shutdown, log: log, stderr: stderr, started: started,
+	})
+	if err != nil {
+		failed(nil)
+		return nil, false, err
+	}
 	mgr, err := connect(ctx, doc)
 	if err != nil {
 		failed(nil)
@@ -151,13 +189,18 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 	}
 	defer func() { _ = mgr.Close() }()
 	var lag engine.LagGate
+	var tellSource func(string)
 	if doc.Shared.Replication.Enabled {
-		g, gerr := replication.New(doc.Shared.Replication, mgr.Replicas, log)
+		g, gerr := replication.New(doc.Shared.Replication, mgr.Replicas, log, store)
 		if gerr != nil {
 			failed(nil)
 			return nil, false, gerr
 		}
+		ctl.setGate(g)
 		lag = g
+		// The gate is built before preflight has read the source's facts, so the engine hands it the source's member
+		// id when preflight returns (spec §4.3).
+		tellSource = g.SetSource
 	}
 	rep, err = engine.Run(ctx, engine.Config{
 		Name: o.job, Spec: spec,
@@ -166,14 +209,19 @@ func runJob(c *cobra.Command, typ jobspec.Type, o *runOptions) (rep *engine.Repo
 		Processing:              spec.EffectiveProcessing(doc.Shared.Processing),
 		Verification:            verification,
 		DisableForeignKeyChecks: doc.Shared.Safety.DisableForeignKeyChecks,
-		ForceTriggers:           o.forceTriggers, SkipPolicy: o.skipPreflight,
-		Lag: lag, Stop: stop, Logger: log,
+		ForceTriggers:           o.forceTriggers, SkipPolicy: o.skipPreflight, AllowMultiPrimary: o.allowMultiPrimary,
+		Lag: lag, TellSource: tellSource, Stop: stop, Logger: log,
+		Replication: doc.Shared.Replication, ReplicaPools: mgr.Replicas,
+		Tuning: store, Tracker: tracker,
 		Banner:   func(b string) { emitBanners(log, stderr, []string{b}) },
 		Progress: progress, Out: out, ProgressLog: entries,
 	})
+	// The terminal transition and the audit drain come before any final output, so the summary the
+	// block and the closing entry carry is the one the audit entries above them add up to.
+	changes := runtimeChanges(ctl.end())
 	switch {
 	case progress > 0 && !entries && rep != nil:
-		printReport(out, o.job, typ, copyOrder(spec), rep, err)
+		printReport(out, o.job, typ, copyOrder(spec), rep, err, changes)
 	case err != nil:
 		failed(rep)
 	}

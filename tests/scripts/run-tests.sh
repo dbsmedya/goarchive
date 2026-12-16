@@ -8,9 +8,9 @@
 # Options:
 #   -h, --help          Show this help message
 #   --setup             Setup/reset test environment (docker + databases)
-#   --sakila            Run the working E2E tests (01, 03-09, 13-17)
+#   --sakila            Run the working E2E tests (01, 03-09, 13-17, 20)
 #   --sakila-examples   Run the validation-demo tests (02, 10, 11, 12, 18, 19)
-#   -t, --test NUM      Run only specific E2E test (1-17)
+#   -t, --test NUM      Run only specific E2E test (1-20)
 #   --unit-only         Run only Go unit tests
 #   --integration-only  Run only Go integration tests
 #   --fmt               Check Go code formatting with gofmt
@@ -51,23 +51,28 @@ if ! command -v jq &> /dev/null; then
     exit 1
 fi
 
-# Source .env. On a fresh clone it does not exist -- tests/.env is gitignored --
+# The estate's topology (TOPOLOGY, default plain) names the env file: .env, or .env.group for the group
+# estate (tests/README.md -> The group estate). TOPOLOGY stays exported for the scripts this one calls.
+. "$SCRIPT_DIR/topology.sh"
+export TOPOLOGY
+
+# Source the env file. On a fresh clone it does not exist -- it is gitignored --
 # so create it from the tracked template rather than making that a manual step.
-# tests/dot.env ships with working local defaults; nothing has to be edited.
-if [ ! -f "$TESTS_DIR/.env" ]; then
-    if [ ! -f "$TESTS_DIR/dot.env" ]; then
-        echo "ERROR: neither $TESTS_DIR/.env nor the template $TESTS_DIR/dot.env exists."
+# The template ships with working local defaults; nothing has to be edited.
+if [ ! -f "$TESTS_DIR/$ESTATE_ENV" ]; then
+    if [ ! -f "$TESTS_DIR/$ESTATE_ENV_EXAMPLE" ]; then
+        echo "ERROR: neither $TESTS_DIR/$ESTATE_ENV nor the template $TESTS_DIR/$ESTATE_ENV_EXAMPLE exists."
         echo "The template is tracked in git; a clone should have it."
         exit 1
     fi
-    echo "NOTE: $TESTS_DIR/.env did not exist. Creating it from dot.env."
+    echo "NOTE: $TESTS_DIR/$ESTATE_ENV did not exist. Creating it from $ESTATE_ENV_EXAMPLE."
     echo "      These are local test-container credentials. Edit the file if"
     echo "      your setup differs; the defaults work with 'make test-up'."
-    cp "$TESTS_DIR/dot.env" "$TESTS_DIR/.env"
+    cp "$TESTS_DIR/$ESTATE_ENV_EXAMPLE" "$TESTS_DIR/$ESTATE_ENV"
 fi
 
 set -a
-source "$TESTS_DIR/.env"
+source "$TESTS_DIR/$ESTATE_ENV"
 set +a
 
 # Default SAKILA_DIR to the repo-relative path so mysqlsh scripts find the
@@ -84,7 +89,7 @@ fi
 #
 # Sourcing only DEFINES functions, so the estate variables further down this file
 # do not need to exist yet -- they are read when a function is called.
-for _lib in log query assert estate runner tracking interrupt replication golayer registry engine; do
+for _lib in log query assert estate runner tracking interrupt replication control golayer registry engine; do
     if [ ! -f "$TESTS_DIR/e2e/lib/$_lib.sh" ]; then
         echo "ERROR: missing harness library $TESTS_DIR/e2e/lib/$_lib.sh" >&2
         exit 1
@@ -120,10 +125,10 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  -h, --help          Show this help message"
             echo "  --setup             Setup/reset test environment (docker + databases)"
-            echo "  --sakila            Run the working E2E tests (01 film tree, 03 payment, 04 rental->payment, 05 payment+sha256, 06 payment purge, 07 rental->payment copy-only, 08 graceful resume, 09 crash replay, 13 purge replication hold, 14-16 key matrix, 17 purge stop during a hold)"
+            echo "  --sakila            Run the working E2E tests (01 film tree, 03 payment, 04 rental->payment, 05 payment+sha256, 06 payment purge, 07 rental->payment copy-only, 08 graceful resume, 09 crash replay, 13 purge replication hold, 14-16 key matrix, 17 purge stop during a hold, 20 archive driven over its control socket)"
             echo "  --sakila-examples   Run the validation-demonstration tests (02, 10, 11, 12, 18, 19)"
-            echo "                      These are DESIGNED to fail preflight; success"
-            echo "                      here means the failure matches documented expectation."
+            echo "                      validate must fail with the expected error category"
+            echo "                      and any required detail."
             echo "  -t, --test NUM      Run only the specified test number (works with"
             echo "                      either --sakila or --sakila-examples)"
             echo "  --unit-only         Run only Go unit tests"
@@ -243,19 +248,15 @@ main() {
     # each category's README. A list of tests in the dispatcher is a list that
     # goes stale, which is how this comment came to omit test 07.
     if [ "$SAKILA" = true ]; then
-        run_e2e_suite "1 3 4 5 6 7 8 9 13 14 15 16 17" "working"
+        run_e2e_suite "1 3 4 5 6 7 8 9 13 14 15 16 17 20" "working"
         exit 0
     fi
 
-    # Run the validation demonstration tests — expected to fail preflight with
-    # documented error categories. What each one proves is NOT restated here; see
-    # tests/e2e/validation/README.md. (A list of tests in the dispatcher is a list
-    # that goes stale, which is how the working-suite comment above came to omit
-    # test 07.)
+    # In each demo validate must fail with the expected error. Test 12 fails
+    # while connecting, before preflight. See tests/e2e/validation/README.md.
     #
     # 10 and 11 are appended, not renumbered in: a number once given never moves,
     # because renumbering silently invalidates other phases' `Passed: N` counts.
-    # 01 moved to the working suite in M7b: 3.0 archives its composite keys.
     if [ "$SAKILA_EXAMPLES" = true ]; then
         run_e2e_suite "2 10 11 12 18 19" "validation demos"
         exit 0

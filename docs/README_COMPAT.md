@@ -8,7 +8,7 @@ MySQL versions, and change what GoArchive does. For each one, it says:
 - the path GoArchive takes;
 - what is still open.
 
-The supported versions are listed in [Limitations → Environment](README_LIMITATIONS.md#environment);
+The supported versions are listed in [Operations → Supported versions](README_OPERATIONS.md#supported-versions);
 this page does not restate them.
 
 ---
@@ -201,3 +201,109 @@ For a table that sha256 refuses:
 
 **Still open.** Rebuilding each member with its type on the destination, with a `CAST` per member
 from the source's `JSON_TYPE`, keeps types and avoids the 8.x parser. It is not built.
+
+---
+
+## A transaction's write set is also bounded by `group_replication_transaction_size_limit`
+
+**Affects:** archive, purge and copy-only jobs whose source or destination is a Group Replication member. Every
+transaction of a batch is involved: a delete chunk, the copy transaction and its log insert, a purge's log
+write before its deletes, and the log write that completes a batch after its deletes, an archive's and a
+purge's alike.
+
+**What the manual says.** The MySQL 8.4 Reference Manual's entry for
+[`group_replication_transaction_size_limit`](https://dev.mysql.com/doc/refman/8.4/en/group-replication-system-variables.html#sysvar_group_replication_transaction_size_limit)
+says that it "configures the maximum transaction size in bytes which the replication group accepts". By its
+entry, a larger transaction is rolled back and not broadcast to the group, the default is 150000000 bytes, `0`
+means unlimited, and a change applies from the next transaction. The entry does not mention the transaction's
+write set, error 3231, a per-key figure, or what state a transaction is left in after a statement fails.
+Everything below is a measurement, not the manual.
+
+**Observed** (2026-11-15, on Oracle MySQL 8.0.46, 8.4.13 and 9.7.4, three-member single-primary groups; the
+limit set to 4096 bytes on every member and restored; Percona was not run; the same result on all three unless
+a row says otherwise):
+
+| Case | Result |
+|---|---|
+| A table with a primary key only: one transaction changes 512 rows, then 513 | 512 are accepted. 513 get `ERROR 3231 (HY000): The size of writeset data for the current transaction exceeds a limit imposed by an external component. If using Group Replication check 'group_replication_transaction_size_limit'.` It comes at the statement that takes the write set over the limit, before any commit: 8 bytes of write set for a row |
+| A table with a unique key or a foreign key as well (9.7.4 only) | 256 rows are accepted and 257 refused, for a `DELETE` and for an `INSERT`: 16 bytes for a row |
+| After a 3231 inside a transaction | The transaction is still open and only the statement is undone: an earlier `INSERT` of the same transaction is still visible. A `COMMIT` then fails with error 3100 (`Error on observer while running replication hook 'before_commit'`) and rolls the whole transaction back |
+| After a 3231 in autocommit | The statement is refused whole and leaves nothing |
+| One row of 100 KB (the control) | No error at the statement; 3100 at the commit, and the whole transaction is rolled back |
+
+The 8 and 16 bytes are figures for these table shapes on these servers, not a general formula.
+
+**Why it matters.** The variable is enforced in two places with two errors. The transaction's size is checked at
+the commit and gives 3100, whose text does not say why (a member that stops or leaves the group during a commit
+gives the same error). The transaction's write set is checked as each statement adds to it and gives 3231,
+whose text says why. A transaction of a few large rows meets 3100; one of many small rows meets 3231 first. At
+the default limit, 3231 needs about 18.7 million rows of a primary-key-only table in one transaction; at a
+limit a DBA lowered to 1 MiB, about 131000.
+
+**What GoArchive does.** When the limit of the side was known at the run's start, a 3100 at a commit and a 3231
+at a statement each end the run with an error that names the limit, the setting to lower and what is not lost
+([A transaction over the size limit](README_GROUP_REPLICATION.md#a-transaction-over-the-size-limit)). One case
+names no setting: a 3100 on a server whose limit was `0`, no limit, when the run started. That message says so
+and points at the error log. The 3100 message
+says that MySQL's error does not name the cause; the 3231 message states it, as MySQL's error does. GoArchive
+never commits a transaction after one of its statements failed, so a 3100 that would follow a 3231 is not seen.
+
+**Still open.** Percona and limits other than 4096 were not run; the 16-byte figure is from 9.7.4 only; whether
+the member's error log has a line for 3231 was not recorded. GoArchive's group suites, whose tests meet errors 3100
+and 3231 on a group, passed once on Percona Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).
+
+---
+
+## A newly elected primary is read-only until it has applied its backlog
+
+**Affects:** archive, purge and copy-only jobs whose source or destination is a Group Replication member that
+has just become the primary of a single-primary group, by a planned switch or after the old primary failed.
+
+**What the manual says.** The MySQL 8.4 Reference Manual's page on
+[transaction consistency guarantees](https://dev.mysql.com/doc/refman/8.4/en/group-replication-consistency-guarantees.html)
+says, of `EVENTUAL`, that "in the event of a primary failover, the new primary can accept new read-only and
+read/write transactions before the previous primary transactions are all applied. Read-only transactions could
+result in outdated values, read/write transactions could result in a rollback due to conflicts." Its page on
+[single-primary mode](https://dev.mysql.com/doc/refman/8.4/en/group-replication-single-primary-mode.html) says
+that a new primary "is automatically set to read/write". The manual does not describe a window in which the new
+primary is read-only. Everything below is a measurement, not the manual.
+
+**Observed** (2026-11-15, on Oracle MySQL 8.0.46, 8.4.13 and 9.7.4, three-member single-primary groups; Percona
+was not run; the same result on all three series). The new primary's applier was kept busy by a table lock
+held on it, so that its backlog stayed unapplied for as long as the lock was held:
+
+| Case | Result |
+|---|---|
+| The new primary after `group_replication_set_as_primary` (1 s) and after the old primary was killed (20 to 23 s) | It is `PRIMARY` in `performance_schema.replication_group_members` and has `super_read_only` on, for as long as the backlog is unapplied. A write from a job's account gets `ERROR 1290`. The plugin lifts `super_read_only` itself when the backlog is applied: its log says, at every election, "A new primary with address … was elected. The new primary will execute all previous group transactions before allowing writes." |
+| Six trials (a switch and a kill on each series), each polling the new primary in an `EVENTUAL` session 1.9 to 10.1 million times: `super_read_only`, then whether a row of the backlog was there | No poll read `super_read_only` off with the backlog's row still missing: no writable primary with an unapplied backlog was seen |
+| The applier's queue counter (`COUNT_TRANSACTIONS_REMOTE_IN_APPLIER_QUEUE`) | Not a measure of the backlog: it read 0 while `super_read_only` was still on, the transactions having left the queue for blocked workers |
+| A job whose session is `EVENTUAL` (the 3.0 behaviour on a server whose default or setting is `EVENTUAL`), on that primary | It reads stale data. An archive's recovery did not see roots the log held as `copied` or `deleting` whose `INSERT` was unapplied, logged them as "already gone from the source" and marked them `completed` while the rows were still in the source, which makes the next archive run fail on duplicates in the destination; a child row not yet applied is left out of the copy and the first `DELETE` fails with `1290`, which stops the run loudly |
+| The same jobs on a session the server fences (`group_replication_consistency` `BEFORE_ON_PRIMARY_FAILOVER` or stronger) | The run's first table read is held by the server (thread state "Executing hook on transaction begin."); when the backlog was released after 45 s the run went on and finished with every root deleted, `completed`, and the destination holding each root with all its children |
+| Which statements a fence holds on that primary | Held: a table read, `information_schema.TABLES` and the plugin-state read of `information_schema.PLUGINS`. Let through: `SELECT @@GLOBAL.…` (the configuration read), the group's view in `performance_schema`, `GET_LOCK`, and `SET SESSION group_replication_consistency` |
+| What ends a held statement | Only the session's `wait_timeout`, with `ERROR 3781 (HY000): Timeout exceeded for held statement while new Group Replication primary member is applying backlog.` (measured with a client whose `wait_timeout` was 8 s). `max_execution_time=8000` and `innodb_lock_wait_timeout=8` did not end it in 40 s. GoArchive pins its pool sessions' `wait_timeout` to the larger of the global value and 28800, so a held GoArchive statement waits at least eight hours; eight hours were not waited for. For a session whose `group_replication_consistency` is `BEFORE` or `BEFORE_AND_AFTER` the library's fence table (six servers) records `ERROR 3797 … Error while waiting for group transactions commit on group_replication_consistency= 'BEFORE'` for the same hold, which this repository did not repeat |
+| Stopping a held run | The first signal, or the socket's `stop`, is accepted and the statement stays held; a second `stop` answers `already stopping`; the next signal cancels the run (`context canceled`, exit 1). `KILL` of the connection on the server ends it at once (`invalid connection`, exit 1) |
+| What a held write does after its client cancelled it or went away (2026-11-16, on 8.4.13 only) | The server's thread stays held ("Executing hook on transaction begin."), keeps the session's advisory locks, and runs the statement when the hold ends. A held `INSERT` outside a transaction that the client's context cancelled, and one whose client had closed its connection, were both applied when the backlog was applied, and the locks were free after |
+
+**Why it matters.** The result differs from the manual's account of `EVENTUAL`, and the difference decides
+what a job can safely do on such a primary: a read-only server cannot take a `DELETE`, so an archive's or a
+purge's recovery must not conclude that a root is "already gone" from what it reads there.
+
+**What GoArchive does.** An archive or a purge whose source is read-only, and any job whose destination has
+`super_read_only` on, is refused at once, before anything is copied, replayed or held, by
+[`SOURCE_READ_ONLY_CHECK`](README_VALIDATION.md#source_read_only_check) and
+[`DEST_READ_ONLY_CHECK`](README_VALIDATION.md#dest_read_only_check). The refusal is judged on the
+configuration read, which a fence lets through, and not on any statement that it holds. A run that the server
+holds past the session's `wait_timeout` ends with a named stop and exit code 1
+([a failover's backlog](README_GROUP_REPLICATION.md#a-failovers-backlog)). Its own sessions to a server whose plugin
+is `ACTIVE` are made fenced when they connect, a replacement in the middle of a run included
+([`GROUP_CONSISTENCY_CHECK`](README_VALIDATION.md#group_consistency_check)), so that no read of data or of the
+tracking tables is served from before the backlog; and the read-only refusal names its cause from the role of the
+source's own row. GoArchive makes no claim the manual does
+not make: it does not rely on the window to behave as measured, and a server that behaved as the manual says
+(a writable new primary that serves stale reads) is not covered by the measurement above.
+
+**Still open.** Percona was not run, and the held write of the row above was measured on one series. The backlog was held by a lock on the applier and not by a slow apply, so
+the plugin's log line is what ties the lift of `super_read_only` to the apply. Nothing documents the window, so
+a later server may behave as the manual says. Eight hours were not waited for, and the investigation into the
+window itself is deferred. GoArchive's failover tests with a backlog on the new primary passed once on Percona
+Server 8.0.46, 8.4.11 and 9.7.1 (2026-12-15, outside the gate).

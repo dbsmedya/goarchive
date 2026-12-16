@@ -51,7 +51,7 @@ func (r *run) verifyCount(ctx context.Context, src, dst queryer, table string, k
 			st := statement{op: opCount, destination: i == 1, table: table, query: countSQL(d, len(chunk)), args: key.Args(chunk)}
 			r.prepare(&st)
 			if err := q.QueryRowContext(ctx, st.query, st.args...).Scan(&n[i]); err != nil {
-				return fmt.Errorf("engine: count verification on %s: %w", table, err)
+				return onVerified(i, fmt.Errorf("engine: count verification on %s: %w", table, err))
 			}
 			if err := key.CheckRangeWarning(ctx, q); err != nil {
 				return fmt.Errorf("engine: count verification on %s: %w", table, err)
@@ -64,6 +64,15 @@ func (r *run) verifyCount(ctx context.Context, src, dst queryer, table string, k
 	return nil
 }
 
+// onVerified marks MySQL error 3024 from verification's read on server i, the source (0) or the
+// destination (1).
+func onVerified(i int, err error) error {
+	if i == 1 {
+		return onDestination(err)
+	}
+	return onSource(err)
+}
+
 func (r *run) verifyHash(ctx context.Context, src, dst queryer, table string, keys []key.Key) error {
 	d, meta := r.keys[table], r.meta[table]
 	var sums [2]string
@@ -73,7 +82,7 @@ func (r *run) verifyHash(ctx context.Context, src, dst queryer, table string, ke
 		for _, chunk := range key.Chunks(keys, r.byKeyChunk(table)) {
 			n, err := r.hashChunk(ctx, q, i == 1, d, meta, chunk, h)
 			if err != nil {
-				return err
+				return onVerified(i, err)
 			}
 			rows[i] += n
 		}

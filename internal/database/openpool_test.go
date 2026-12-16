@@ -68,7 +68,7 @@ func TestOpenPoolClassifiesFailures(t *testing.T) {
 			}
 			var c driver.Connector = fc
 			if tc.checked {
-				c = warningsConnector{Connector: fc, addr: "db:3306"}
+				c = dataConnector(fc, "db:3306")
 			}
 			db, err := openOn(context.Background(), c, &config.DatabaseConfig{})
 			if tc.check == nil {
@@ -123,7 +123,7 @@ func TestConnectWithRetryClassifiesFailures(t *testing.T) {
 				}
 				return pool, nil
 			}}
-			db, err := m.connectWithRetry(context.Background(), "source", &config.DatabaseConfig{}, true)
+			db, err := m.connectWithRetry(context.Background(), "source", EndpointSource, &config.DatabaseConfig{}, true)
 			if calls != tc.calls {
 				t.Errorf("%d attempts, want %d", calls, tc.calls)
 			}
@@ -149,14 +149,14 @@ func TestConnectWithRetryClassifiesFailures(t *testing.T) {
 // that failure retryable and keeps the rule; a refused Global stays unretried.
 func TestConnectWithRetryRetriesAnUnparsableDSN(t *testing.T) {
 	cfg := &config.DatabaseConfig{Host: "root@localhost", Port: 3306, User: "test", Password: "test", Database: "sakila", TLS: "disable"}
-	if _, err := OpenPool(context.Background(), cfg, true); err == nil {
+	if _, err := OpenPool(context.Background(), cfg, EndpointUnknown, true); err == nil {
 		t.Fatal("OpenPool parsed a DSN with root@localhost as its host")
 	} else if _, retryable := errors.AsType[*retryableError](err); !retryable {
 		t.Errorf("OpenPool(root@localhost) = %v, want a retryable failure as the old connect's", err)
 	}
 	valid := *cfg
 	valid.Host = "localhost"
-	if _, err := OpenPool(context.Background(), &valid, true, Global{"time_zone", "'+01:00'"}); err == nil {
+	if _, err := OpenPool(context.Background(), &valid, EndpointUnknown, true, Global{"time_zone", "'+01:00'"}); err == nil {
 		t.Fatal("OpenPool accepted a refused global")
 	} else if _, retryable := errors.AsType[*retryableError](err); retryable {
 		t.Errorf("a refused global is retryable: %v", err)
@@ -165,9 +165,9 @@ func TestConnectWithRetryRetriesAnUnparsableDSN(t *testing.T) {
 	calls := 0
 	m := &Manager{backoff: time.Millisecond, open: func(ctx context.Context, cfg *config.DatabaseConfig, readsWarnings bool) (*sql.DB, error) {
 		calls++
-		return OpenPool(ctx, cfg, readsWarnings)
+		return OpenPool(ctx, cfg, EndpointUnknown, readsWarnings)
 	}}
-	_, err := m.connectWithRetry(context.Background(), "source", cfg, true)
+	_, err := m.connectWithRetry(context.Background(), "source", EndpointSource, cfg, true)
 	if calls != 3 || err == nil || !strings.HasPrefix(err.Error(), "failed after 3 retries: ") {
 		t.Errorf("connectWithRetry(root@localhost) = %d attempts, %v; want 3 and \"failed after 3 retries: \"", calls, err)
 	}

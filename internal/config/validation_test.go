@@ -224,16 +224,51 @@ func TestValidate_JobSchemaInvalidIdentifier(t *testing.T) {
 		}
 	})
 
-	t.Run("source job_schema not validated", func(t *testing.T) {
+	// CFG-1: the tracking tables live on the destination, so source.job_schema is refused, a valid
+	// identifier included: it is not judged by the destination's identifier rule.
+	t.Run("source job_schema refused", func(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.Source = DatabaseConfig{Host: "localhost", Port: 3306, User: "root", Password: "pass", Database: "testdb"}
 		cfg.Destination = DatabaseConfig{Host: "localhost", Port: 3307, User: "root", Password: "pass", Database: "archivedb"}
-		cfg.Source.JobSchema = "bad-schema!" // invalid identifier, but source is not validated
+		cfg.Source.JobSchema = "archive_meta"
 		err := cfg.ValidateShared()
-		if err != nil && strings.Contains(err.Error(), "source.job_schema") {
-			t.Fatalf("source.job_schema must not be validated, got error: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "source.job_schema") {
+			t.Fatalf("expected a source.job_schema error, got %v", err)
 		}
 	})
+}
+
+// TestValidate_PoolMinimums (POOL-1): a pool too small for any run is refused when the file loads:
+// the source needs 2 connections, the destination 3. 0 means the default, and a negative value
+// keeps its own message.
+func TestValidate_PoolMinimums(t *testing.T) {
+	for _, tc := range []struct {
+		source, destination int
+		field               string // the refused field, empty when the file is valid
+		message             string
+	}{
+		{1, 10, "source.max_connections", "at least 2"},
+		{2, 10, "", ""},
+		{10, 1, "destination.max_connections", "at least 3"},
+		{10, 2, "destination.max_connections", "at least 3"},
+		{10, 3, "", ""},
+		{0, 0, "", ""},
+		{-1, 10, "source.max_connections", "cannot be negative"},
+		{10, -1, "destination.max_connections", "cannot be negative"},
+	} {
+		cfg := DefaultConfig()
+		cfg.Source = DatabaseConfig{Host: "localhost", Port: 3306, User: "root", Password: "pass", Database: "testdb",
+			MaxConnections: tc.source}
+		cfg.Destination = DatabaseConfig{Host: "localhost", Port: 3307, User: "root", Password: "pass", Database: "archivedb",
+			MaxConnections: tc.destination}
+		err := cfg.ValidateShared()
+		switch {
+		case tc.field == "" && err != nil:
+			t.Errorf("source %d, destination %d: %v, want the file valid", tc.source, tc.destination, err)
+		case tc.field != "" && (err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.message)):
+			t.Errorf("source %d, destination %d: %v, want %s refused with %q", tc.source, tc.destination, err, tc.field, tc.message)
+		}
+	}
 }
 
 // validReplicationServer returns a server entry as it looks after the loader's
@@ -366,7 +401,104 @@ func TestValidateReplication(t *testing.T) {
 			name:    "unsupported replication type",
 			mutate:  func(c *Config) { c.Replication.Servers[0].Type = "galera" },
 			field:   "replication.servers[0].type",
-			message: `unsupported replication type "galera" for server r1:3306; supported: async`,
+			message: `unsupported replication type "galera" for server r1:3306; supported: async, group`,
+		},
+		{
+			name:   "type async is valid",
+			mutate: func(c *Config) { c.Replication.Servers[0].Type = "async" },
+		},
+		{
+			name: "type group is valid with both bounds",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(1000), intp(1000)
+			},
+		},
+		{
+			name: "type group with channels",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.Servers[0].Channels = []string{""}
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(1000), intp(1000)
+			},
+			field:   "replication.servers[0].channels",
+			message: "server r1:3306 is type group and takes no channels: channels select asynchronous replication channels, and a group has none to select",
+		},
+		{
+			name: "type group with an empty channels list is valid",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.Servers[0].Channels = []string{}
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(1000), intp(1000)
+			},
+		},
+		{
+			name: "a group server without the applier bound",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupCertifierQueueWithin = intp(1000)
+			},
+			field:   "replication.group_applier_queue_within",
+			message: "group_applier_queue_within is required when a server is type group",
+		},
+		{
+			name: "a group server without the certifier bound",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupApplierQueueWithin = intp(1000)
+			},
+			field:   "replication.group_certifier_queue_within",
+			message: "group_certifier_queue_within is required when a server is type group",
+		},
+		{
+			name: "zero bounds are valid: no queue is tolerated",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(0), intp(0)
+			},
+		},
+		{
+			name: "a negative applier bound",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(-1), intp(1000)
+			},
+			field:   "replication.group_applier_queue_within",
+			message: "group_applier_queue_within cannot be negative",
+		},
+		{
+			name: "a negative certifier bound",
+			mutate: func(c *Config) {
+				c.Replication.Servers[0].Type = "group"
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = intp(1000), intp(-5)
+			},
+			field:   "replication.group_certifier_queue_within",
+			message: "group_certifier_queue_within cannot be negative",
+		},
+		{
+			name: "no bound is needed without a group server",
+			mutate: func(c *Config) {
+				c.Replication.GroupApplierQueueWithin, c.Replication.GroupCertifierQueueWithin = nil, nil
+			},
+		},
+		{
+			name:   "a bound set without a group server is valid",
+			mutate: func(c *Config) { c.Replication.GroupApplierQueueWithin = intp(10) },
+		},
+		{
+			name:    "a bound set without a group server is still validated",
+			mutate:  func(c *Config) { c.Replication.GroupCertifierQueueWithin = intp(-1) },
+			field:   "replication.group_certifier_queue_within",
+			message: "group_certifier_queue_within cannot be negative",
+		},
+		{
+			name: "the bounds are required for a group server of a disabled block too",
+			mutate: func(c *Config) {
+				c.Replication.Enabled = false
+				c.Replication.Servers[0].Type = "group"
+			},
+			field:   "replication.group_applier_queue_within",
+			message: "group_applier_queue_within is required when a server is type group",
 		},
 		{
 			name:    "negative tolerance",
@@ -480,3 +612,6 @@ func TestValidateReplication(t *testing.T) {
 		})
 	}
 }
+
+// intp is a pointer to n: the two group bounds distinguish absent from 0.
+func intp(n int) *int { return &n }

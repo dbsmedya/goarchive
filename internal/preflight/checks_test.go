@@ -444,6 +444,24 @@ func TestMaxAllowedPacket(t *testing.T) {
 	}
 }
 
+// TestMaxAllowedPacketRecordsDestinationValue (L2): MAX_ALLOWED_PACKET_CHECK records the destination's
+// max_allowed_packet in the result, the baseline the copy sizes its INSERTs under. The pair: the destination's value,
+// distinct from the source's, is the result's; under SkipPolicy the check does not run and the result holds 0, so the
+// copy sizes by its writer's value alone.
+func TestMaxAllowedPacketRecordsDestinationValue(t *testing.T) {
+	for _, typ := range []jobspec.Type{jobspec.Archive, jobspec.Purge, jobspec.CopyOnly} {
+		w := healthy(t, typ)
+		w.dst.packet = 5 << 20
+		if got := w.mustPass().DestinationMaxAllowedPacket; got != 5<<20 {
+			t.Errorf("%s: DestinationMaxAllowedPacket = %d, want the destination's %d", typ, got, 5<<20)
+		}
+		w.cfg.SkipPolicy = true
+		if got := w.mustPass().DestinationMaxAllowedPacket; got != 0 {
+			t.Errorf("%s under SkipPolicy: DestinationMaxAllowedPacket = %d, want 0", typ, got)
+		}
+	}
+}
+
 // TestMaxAllowedPacketBatchBound (M7c-2, M7c-F4): the engine never sends more keys in one
 // statement than batch_size, or batch_delete_size for the source's deletes (engine
 // run.go byKeyChunk, discoveryChunk, deleteChunk; the tracking log sees one batch of
